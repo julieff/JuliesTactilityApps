@@ -5,6 +5,7 @@ Plays MP3 files from the SD card using Tactility's audio decoder and audio-strea
 ## Features
 
 - Browses folders and MP3 files on the SD card, starting at `/sdcard`
+- Scans folders on a separate background worker, so playback is not interrupted, and lists at most 512 entries per folder; the saved resume track is always kept selectable
 - Reads ID3 title, artist, album, and duration tags, with the filename as a title fallback
 - Play, pause, stop, previous, and next controls; playback advances through the list
 - Playback progress

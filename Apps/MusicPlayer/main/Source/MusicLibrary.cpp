@@ -17,6 +17,9 @@
 namespace {
 
 constexpr size_t MAX_FOLDER_ENTRIES = 512;
+constexpr uint16_t SCAN_TASK_STACK_BYTES = 8192;
+constexpr uint8_t SCAN_TASK_PRIORITY = 4;
+constexpr char SCAN_TASK_NAME[] = "music-scan";
 
 bool hasSupportedAudioExtension(const char* name) {
     const char* dot = strrchr(name, '.');
@@ -284,19 +287,31 @@ bool isCurrentFolderScan(MusicPlayerContext* context, uint32_t generation) {
     return !context->shutdown.load() && generation == context->folderScanGeneration;
 }
 
-} // namespace
-
-void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path) {
-    uint32_t generation = 0;
-    {
-        std::lock_guard lock(context->folderScanMutex);
-        generation = ++context->folderScanGeneration;
-        context->folderScanCompleted.store(false);
+// The saved resume track must stay selectable even when the folder listing is capped before reaching it.
+void addPinnedTrack(const std::string& folder, const std::string& trackPath, std::vector<MusicTrack>& tracks,
+                    std::vector<MusicBrowserEntry>& entries) {
+    const size_t separator = trackPath.find_last_of('/');
+    if (separator == std::string::npos || separator != folder.size() || trackPath.compare(0, separator, folder) != 0) {
+        return;
     }
-    musicPlayerScanFolder(context, path, generation);
+    const std::string name = trackPath.substr(separator + 1);
+    const bool alreadyListed = std::any_of(tracks.begin(), tracks.end(), [&trackPath](const MusicTrack& track) {
+        return track.path == trackPath;
+    });
+    struct stat status {};
+    if (alreadyListed || name.empty() || !hasSupportedAudioExtension(name.c_str()) ||
+        stat(trackPath.c_str(), &status) != 0 || !S_ISREG(status.st_mode)) {
+        return;
+    }
+    MusicTrack track;
+    track.path = trackPath;
+    readTrackMetadata(track);
+    tracks.push_back(std::move(track));
+    entries.push_back({name, trackPath, false});
 }
 
-void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path, uint32_t generation) {
+void runFolderScan(MusicPlayerContext* context, const std::string& path, uint32_t generation,
+                   const std::string& pinnedTrackPath) {
     std::vector<MusicTrack> scanned;
     std::vector<MusicBrowserEntry> entries;
     std::string scanStatus;
@@ -346,6 +361,9 @@ void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path,
             }
             closedir(directory);
 
+            if (!pinnedTrackPath.empty() && isCurrentFolderScan(context, generation)) {
+                addPinnedTrack(path, pinnedTrackPath, scanned, entries);
+            }
             std::sort(scanned.begin(), scanned.end(), [](const MusicTrack& left, const MusicTrack& right) {
                 return strcasecmp(left.title.c_str(), right.title.c_str()) < 0;
             });
@@ -378,6 +396,51 @@ void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path,
     if (openError != 0) {
         LOG_W(MUSIC_PLAYER_TAG, "Cannot open music folder %s: errno %d", path.c_str(), openError);
     }
+}
+
+void scanTaskEntry(void* param) {
+    auto* context = static_cast<MusicPlayerContext*>(param);
+    while (!context->shutdown.load()) {
+        std::string path;
+        uint32_t generation = 0;
+        bool requested = false;
+        {
+            std::lock_guard lock(context->folderScanMutex);
+            requested = context->folderScanRequested.exchange(false);
+            if (requested) {
+                path = context->pendingFolderPath;
+                generation = context->folderScanGeneration;
+            }
+        }
+        if (requested) {
+            runFolderScan(context, path, generation, {});
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(30));
+        }
+    }
+    context->scanTaskRunning.store(false);
+    vTaskDelete(nullptr);
+}
+
+} // namespace
+
+void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path, const std::string& pinnedTrackPath) {
+    uint32_t generation = 0;
+    {
+        std::lock_guard lock(context->folderScanMutex);
+        generation = ++context->folderScanGeneration;
+        context->folderScanCompleted.store(false);
+    }
+    runFolderScan(context, path, generation, pinnedTrackPath);
+}
+
+bool musicPlayerStartScanTask(MusicPlayerContext* context) {
+    context->scanTaskRunning.store(true);
+    if (xTaskCreate(scanTaskEntry, SCAN_TASK_NAME, SCAN_TASK_STACK_BYTES, context, SCAN_TASK_PRIORITY, nullptr) != pdPASS) {
+        context->scanTaskRunning.store(false);
+        return false;
+    }
+    return true;
 }
 
 std::string musicPlayerGetFolderPath(MusicPlayerContext* context) {

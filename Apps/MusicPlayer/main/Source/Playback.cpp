@@ -87,24 +87,9 @@ bool shouldStop(const MusicPlayerContext* context) {
     return context->shutdown.load() || context->stopRequested.load();
 }
 
-void serviceFolderScan(MusicPlayerContext* context) {
-    std::string path;
-    uint32_t generation = 0;
-    {
-        std::lock_guard lock(context->folderScanMutex);
-        if (!context->folderScanRequested.exchange(false)) {
-            return;
-        }
-        path = context->pendingFolderPath;
-        generation = context->folderScanGeneration;
-    }
-    musicPlayerScanFolder(context, path, generation);
-}
-
 bool waitWhilePaused(MusicPlayerContext* context, const MusicResumeState& checkpoint) {
     bool saved = false;
     while (context->pauseRequested.load() && !shouldStop(context)) {
-        serviceFolderScan(context);
         context->playbackState.store(MusicPlaybackState::Paused);
         saveResumeState(context, &checkpoint, !saved);
         saved = true;
@@ -234,7 +219,6 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     saveResumeState(context, &checkpoint, true);
 
     while (!shouldStop(context)) {
-        serviceFolderScan(context);
         if (!waitWhilePaused(context, checkpoint)) break;
         saveResumeState(context, &checkpoint, false);
         size_t inputLength = 0;
@@ -415,6 +399,15 @@ void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex) {
     musicPlayerRequestQueueStart(context, trackIndex);
 }
 
+void musicPlayerRequestStartWithQueue(MusicPlayerContext* context, std::vector<MusicTrack> queue, int32_t trackIndex) {
+    if (trackIndex < 0 || static_cast<size_t>(trackIndex) >= queue.size()) return;
+    {
+        std::lock_guard lock(context->tracksMutex);
+        context->playbackQueue = std::move(queue);
+    }
+    musicPlayerRequestQueueStart(context, trackIndex);
+}
+
 void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackIndex) {
     {
         std::lock_guard lock(context->tracksMutex);
@@ -442,7 +435,6 @@ void musicPlayerRequestStop(MusicPlayerContext* context) {
 void musicPlayerTaskEntry(void* param) {
     auto* context = static_cast<MusicPlayerContext*>(param);
     while (!context->shutdown.load()) {
-        serviceFolderScan(context);
         saveResumeState(context, nullptr, false);
         int32_t requestedIndex = -1;
         consumePendingStart(context, &requestedIndex);

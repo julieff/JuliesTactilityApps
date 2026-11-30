@@ -21,7 +21,7 @@ int main(int argc, char* argv[]) {
     if (context.resumeEnabled.load() && !context.resume.path.empty()) {
         const size_t separator = context.resume.path.find_last_of('/');
         if (separator != std::string::npos) {
-            musicPlayerScanFolder(&context, context.resume.path.substr(0, separator));
+            musicPlayerScanFolder(&context, context.resume.path.substr(0, separator), context.resume.path);
             const auto found = std::find_if(context.tracks.begin(), context.tracks.end(), [&context](const MusicTrack& track) {
                 return track.path == context.resume.path;
             });
@@ -47,6 +47,11 @@ int main(int argc, char* argv[]) {
         std::lock_guard lock(context.statusMutex);
         context.statusText = "Could not start playback task";
     }
+    if (!musicPlayerStartScanTask(&context)) {
+        LOG_E(MUSIC_PLAYER_TAG, "Could not start folder scan task");
+        std::lock_guard lock(context.statusMutex);
+        context.statusText = "Could not start folder scan task";
+    }
     TaskEventGroup eventGroup {};
     task_event_group_construct(&eventGroup);
     AppEventSubscription subscription {};
@@ -70,7 +75,7 @@ int main(int argc, char* argv[]) {
     window_manager_remove(context.window);
     context.shutdown.store(true);
     musicPlayerRequestStop(&context);
-    while (context.task.load() != nullptr) {
+    while (context.task.load() != nullptr || context.scanTaskRunning.load()) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     check(app_event_unsubscribe(&subscription) == ERROR_NONE);

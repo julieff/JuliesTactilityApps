@@ -281,6 +281,7 @@ void onBrowserEntryClicked(lv_event_t* event) {
 
     MusicBrowserEntry entry;
     int32_t trackIndex = -1;
+    std::vector<MusicTrack> queue;
     {
         std::lock_guard lock(context->tracksMutex);
         const auto found = std::find_if(context->browserEntries.begin(), context->browserEntries.end(),
@@ -296,6 +297,7 @@ void onBrowserEntryClicked(lv_event_t* event) {
                 if (context->tracks[i].path == entry.path) {
                     trackIndex = static_cast<int32_t>(i);
                     context->selectedTrackIndex = trackIndex;
+                    queue = context->tracks;
                     break;
                 }
             }
@@ -304,7 +306,7 @@ void onBrowserEntryClicked(lv_event_t* event) {
     if (entry.isDirectory) {
         scheduleFolderScan(context, entry.path);
     } else if (trackIndex >= 0) {
-        musicPlayerRequestStart(context, trackIndex);
+        musicPlayerRequestStartWithQueue(context, std::move(queue), trackIndex);
         updateTrackInfo(context);
     }
 }
