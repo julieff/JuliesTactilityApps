@@ -42,6 +42,15 @@ struct MusicBrowserEntry {
     bool isDirectory = false;
 };
 
+struct MusicResumeState {
+    std::string path;
+    int64_t positionMillis = 0;
+    int64_t warmupOffset = 0;
+    int64_t targetOffset = 0;
+    int64_t fileSize = 0;
+    int64_t modifiedTime = 0;
+};
+
 struct MusicPlayerContext {
     AppInstanceId appInstanceId = 0;
     WindowId window = 0;
@@ -73,6 +82,9 @@ struct MusicPlayerContext {
     std::atomic<uint32_t> currentTimeSeconds{0};
     std::atomic<uint32_t> totalTimeSeconds{0};
     std::atomic<TaskHandle_t> task{nullptr};
+    std::atomic<bool> resumeEnabled{false};
+    std::atomic<bool> resumeSettingsDirty{false};
+    MusicResumeState resume;
 
     std::mutex statusMutex;
     std::string statusText = "Ready";
@@ -104,6 +116,7 @@ void musicPlayerCreateWidgets(lv_obj_t* parent, void* userData);
 void musicPlayerDestroyWidgets(void* userData);
 void musicPlayerTaskEntry(void* param);
 bool musicPlayerStartTask(MusicPlayerContext* context);
+void musicPlayerLoadResumeState(MusicPlayerContext* context);
 void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path);
 void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex);
 void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackIndex);

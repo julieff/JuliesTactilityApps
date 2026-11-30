@@ -23,8 +23,7 @@ bool hasSupportedAudioExtension(const char* name) {
     }
 
     const char* extension = dot + 1;
-    return strcasecmp(extension, "mp3") == 0 || strcasecmp(extension, "flac") == 0 ||
-           strcasecmp(extension, "wav") == 0 || strcasecmp(extension, "m4a") == 0;
+    return strcasecmp(extension, "mp3") == 0;
 }
 
 uint32_t readBigEndian32(const uint8_t* bytes) {

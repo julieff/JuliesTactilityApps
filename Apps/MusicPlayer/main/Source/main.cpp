@@ -9,19 +9,44 @@
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/log.h>
 
+#include <algorithm>
+
 extern "C" {
 
 int main(int argc, char* argv[]) {
     MusicPlayerContext context {};
     context.appInstanceId = app_scheduler_current_app_id();
 
+    musicPlayerLoadResumeState(&context);
+    if (context.resumeEnabled.load() && !context.resume.path.empty()) {
+        const size_t separator = context.resume.path.find_last_of('/');
+        if (separator != std::string::npos) {
+            musicPlayerScanFolder(&context, context.resume.path.substr(0, separator));
+            const auto found = std::find_if(context.tracks.begin(), context.tracks.end(), [&context](const MusicTrack& track) {
+                return track.path == context.resume.path;
+            });
+            if (found != context.tracks.end()) {
+                context.selectedTrackIndex = static_cast<int32_t>(found - context.tracks.begin());
+                context.playbackQueue = context.tracks;
+                context.currentTrackIndex.store(context.selectedTrackIndex);
+                context.currentTimeSeconds.store(static_cast<uint32_t>(context.resume.positionMillis / 1000));
+                context.totalTimeSeconds.store(found->durationSeconds);
+            } else {
+                LOG_W(MUSIC_PLAYER_TAG, "Saved track is unavailable");
+                musicPlayerScanFolder(&context, "/sdcard");
+            }
+        } else {
+            musicPlayerScanFolder(&context, "/sdcard");
+        }
+    } else {
+        musicPlayerScanFolder(&context, context.folderPath);
+    }
+
     if (!musicPlayerStartTask(&context)) {
         LOG_E(MUSIC_PLAYER_TAG, "Could not start playback task");
         std::lock_guard lock(context.statusMutex);
         context.statusText = "Could not start playback task";
     }
-    musicPlayerScanFolder(&context, context.folderPath);
-
     TaskEventGroup eventGroup {};
     task_event_group_construct(&eventGroup);
     AppEventSubscription subscription {};

@@ -171,6 +171,12 @@ void onVolumeChanged(lv_event_t* event) {
     }
 }
 
+void onResumeChanged(lv_event_t* event) {
+    auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
+    context->resumeEnabled.store(lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_CHECKED));
+    context->resumeSettingsDirty.store(true);
+}
+
 bool copyTrack(MusicPlayerContext* context, int32_t index, MusicTrack* track) {
     std::lock_guard lock(context->tracksMutex);
     if (index < 0 || static_cast<size_t>(index) >= context->tracks.size()) {
@@ -463,6 +469,15 @@ void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coo
     auto* scanButton = lvgl_text_button_create(folderRow);
     setButtonText(scanButton, "Scan");
     lv_obj_add_event_cb(scanButton, onScanPressed, LV_EVENT_CLICKED, context);
+
+    auto* playbackCard = createCard(content);
+    auto* resumeRow = createRow(playbackCard);
+    auto* resumeLabel = lv_label_create(resumeRow);
+    lv_label_set_text(resumeLabel, "Resume playback");
+    lv_obj_set_flex_grow(resumeLabel, 1);
+    auto* resumeSwitch = lv_switch_create(resumeRow);
+    lv_obj_set_state(resumeSwitch, LV_STATE_CHECKED, context->resumeEnabled.load());
+    lv_obj_add_event_cb(resumeSwitch, onResumeChanged, LV_EVENT_VALUE_CHANGED, context);
 
     auto* outputCard = createCard(content);
     auto* outputTitle = lv_label_create(outputCard);
