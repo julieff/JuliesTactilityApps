@@ -16,6 +16,9 @@ applyTo: "Apps/MusicPlayer/**"
   when resume is disabled or a track finishes, and start over if the saved
   file identity or offsets no longer match. Resume is off by default; reopening
   the app restores the selection but does not start playback automatically.
+- Run folder enumeration and ID3 metadata reads on the playback/app worker,
+  never from an LVGL callback. Keep scans interruptible, cap directory work,
+  and publish only the newest completed scan to the UI.
 - Keep frame synchronization interruptible even for long invalid input, while
   preserving synchronization across batches and short gaps.
 - Run the focused host tests in `Apps/MusicPlayer/tests/Mp3FrameTests.cpp` for

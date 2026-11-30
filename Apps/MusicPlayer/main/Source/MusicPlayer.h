@@ -59,7 +59,11 @@ struct MusicPlayerContext {
     MusicPlayerView returnView = MusicPlayerView::Library;
     lv_timer_t* viewTimer = nullptr;
     lv_timer_t* folderTimer = nullptr;
+    std::mutex folderScanMutex;
     std::string pendingFolderPath;
+    uint32_t folderScanGeneration = 0;
+    std::atomic<bool> folderScanRequested{false};
+    std::atomic<bool> folderScanCompleted{false};
 
     std::mutex tracksMutex;
     std::vector<MusicTrack> tracks;

@@ -19,6 +19,7 @@ incorrect data, especially around transfers and overnight trips. **Always verify
 connections and platform information with [CP.sk](https://cp.sk/).**
 This app is not affiliated with either service.
 The service's usage policy and long-term availability have not been verified.
+The app displays at most 25 stop suggestions or connections per response.
 
 Build from the repository root with:
 

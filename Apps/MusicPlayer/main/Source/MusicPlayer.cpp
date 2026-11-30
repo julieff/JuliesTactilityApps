@@ -247,17 +247,26 @@ void updateTrackInfo(MusicPlayerContext* context) {
 
 void onFolderTimer(lv_timer_t* timer) {
     auto* context = static_cast<MusicPlayerContext*>(lv_timer_get_user_data(timer));
+    if (!context->folderScanCompleted.exchange(false)) {
+        return;
+    }
+    lv_timer_delete(timer);
     context->folderTimer = nullptr;
-    musicPlayerScanFolder(context, context->pendingFolderPath);
     renderTrackList(context);
     updateTrackInfo(context);
 }
 
 void scheduleFolderScan(MusicPlayerContext* context, const std::string& path) {
-    context->pendingFolderPath = path;
+    {
+        std::lock_guard lock(context->folderScanMutex);
+        context->pendingFolderPath = path;
+        ++context->folderScanGeneration;
+    }
+    context->folderScanRequested.store(true);
+    context->folderScanCompleted.store(false);
+    setStatus(context, "Scanning...");
     if (context->folderTimer == nullptr) {
-        context->folderTimer = lv_timer_create(onFolderTimer, 0, context);
-        lv_timer_set_repeat_count(context->folderTimer, 1);
+        context->folderTimer = lv_timer_create(onFolderTimer, 100, context);
     }
 }
 
@@ -336,9 +345,7 @@ void onScanPressed(lv_event_t* event) {
     auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
     const char* text = lv_textarea_get_text(context->folderInput);
     musicPlayerRequestStop(context);
-    musicPlayerScanFolder(context, text == nullptr ? "" : text);
-    renderTrackList(context);
-    updateTrackInfo(context);
+    scheduleFolderScan(context, text == nullptr ? "" : text);
 }
 
 void selectAndPlay(MusicPlayerContext* context, int32_t index) {

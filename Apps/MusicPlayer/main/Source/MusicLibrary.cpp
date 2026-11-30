@@ -16,6 +16,8 @@
 
 namespace {
 
+constexpr size_t MAX_FOLDER_ENTRIES = 512;
+
 bool hasSupportedAudioExtension(const char* name) {
     const char* dot = strrchr(name, '.');
     if (dot == nullptr) {
@@ -320,7 +322,11 @@ void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path)
     std::vector<MusicTrack> scanned;
     std::vector<MusicBrowserEntry> entries;
     struct dirent* entry;
+    size_t entryCount = 0;
     while ((entry = readdir(directory)) != nullptr) {
+        if (++entryCount > MAX_FOLDER_ENTRIES || context->shutdown.load()) {
+            break;
+        }
         if (entry->d_name[0] == '.') {
             continue;
         }

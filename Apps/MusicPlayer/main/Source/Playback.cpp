@@ -426,6 +426,22 @@ void musicPlayerRequestStop(MusicPlayerContext* context) {
 void musicPlayerTaskEntry(void* param) {
     auto* context = static_cast<MusicPlayerContext*>(param);
     while (!context->shutdown.load()) {
+        if (context->folderScanRequested.exchange(false)) {
+            std::string path;
+            uint32_t generation = 0;
+            {
+                std::lock_guard lock(context->folderScanMutex);
+                path = context->pendingFolderPath;
+                generation = context->folderScanGeneration;
+            }
+            musicPlayerScanFolder(context, path);
+            {
+                std::lock_guard lock(context->folderScanMutex);
+                if (generation == context->folderScanGeneration) {
+                    context->folderScanCompleted.store(true);
+                }
+            }
+        }
         saveResumeState(context, nullptr, false);
         int32_t requestedIndex = -1;
         consumePendingStart(context, &requestedIndex);
