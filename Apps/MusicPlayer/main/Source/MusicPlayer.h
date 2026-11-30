@@ -122,6 +122,8 @@ void musicPlayerTaskEntry(void* param);
 bool musicPlayerStartTask(MusicPlayerContext* context);
 void musicPlayerLoadResumeState(MusicPlayerContext* context);
 void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path);
+void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path, uint32_t generation);
+std::string musicPlayerGetFolderPath(MusicPlayerContext* context);
 void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex);
 void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackIndex);
 void musicPlayerRequestStop(MusicPlayerContext* context);

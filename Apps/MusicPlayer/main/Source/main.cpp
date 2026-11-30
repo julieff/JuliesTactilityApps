@@ -39,7 +39,7 @@ int main(int argc, char* argv[]) {
             musicPlayerScanFolder(&context, "/sdcard");
         }
     } else {
-        musicPlayerScanFolder(&context, context.folderPath);
+        musicPlayerScanFolder(&context, musicPlayerGetFolderPath(&context));
     }
 
     if (!musicPlayerStartTask(&context)) {
