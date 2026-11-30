@@ -14,6 +14,10 @@ applyTo: "Apps/**"
   destroyed and rebuilt. Clear cached widget pointers when widgets are destroyed.
 - Use the LVGL lock when updating widgets from an app task. Do not perform file
   or network operations on the LVGL thread or while holding the LVGL lock.
+- Bound long-running background work and check for stop or shutdown between
+  batches, including when parsing malformed or unexpectedly large input.
+- Keep settings changes pending after an observable persistence failure so the
+  worker can retry them; report the failure rather than implying success.
 - Make layouts adapt to screen sizes and keep interactive controls usable with
   both touch and keyboard or directional input.
 - Prefer a Tactility widget when one suits the purpose. For example, use a
