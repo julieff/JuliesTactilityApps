@@ -399,6 +399,15 @@ void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex) {
     musicPlayerRequestQueueStart(context, trackIndex);
 }
 
+void musicPlayerRequestStartWithQueue(MusicPlayerContext* context, std::vector<MusicTrack> queue, int32_t trackIndex) {
+    if (trackIndex < 0 || static_cast<size_t>(trackIndex) >= queue.size()) return;
+    {
+        std::lock_guard lock(context->tracksMutex);
+        context->playbackQueue = std::move(queue);
+    }
+    musicPlayerRequestQueueStart(context, trackIndex);
+}
+
 void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackIndex) {
     {
         std::lock_guard lock(context->tracksMutex);

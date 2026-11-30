@@ -59,7 +59,11 @@ struct MusicPlayerContext {
     MusicPlayerView returnView = MusicPlayerView::Library;
     lv_timer_t* viewTimer = nullptr;
     lv_timer_t* folderTimer = nullptr;
+    std::mutex folderScanMutex;
     std::string pendingFolderPath;
+    uint32_t folderScanGeneration = 0;
+    std::atomic<bool> folderScanRequested{false};
+    std::atomic<bool> folderScanCompleted{false};
 
     std::mutex tracksMutex;
     std::vector<MusicTrack> tracks;
@@ -82,6 +86,7 @@ struct MusicPlayerContext {
     std::atomic<uint32_t> currentTimeSeconds{0};
     std::atomic<uint32_t> totalTimeSeconds{0};
     std::atomic<TaskHandle_t> task{nullptr};
+    std::atomic<bool> scanTaskRunning{false};
     std::atomic<bool> resumeEnabled{false};
     std::atomic<bool> resumeSettingsDirty{false};
     MusicResumeState resume;
@@ -117,7 +122,10 @@ void musicPlayerDestroyWidgets(void* userData);
 void musicPlayerTaskEntry(void* param);
 bool musicPlayerStartTask(MusicPlayerContext* context);
 void musicPlayerLoadResumeState(MusicPlayerContext* context);
-void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path);
+bool musicPlayerStartScanTask(MusicPlayerContext* context);
+void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path, const std::string& pinnedTrackPath = {});
+std::string musicPlayerGetFolderPath(MusicPlayerContext* context);
 void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex);
+void musicPlayerRequestStartWithQueue(MusicPlayerContext* context, std::vector<MusicTrack> queue, int32_t trackIndex);
 void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackIndex);
 void musicPlayerRequestStop(MusicPlayerContext* context);

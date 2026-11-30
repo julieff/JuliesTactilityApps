@@ -16,6 +16,11 @@
 
 namespace {
 
+constexpr size_t MAX_FOLDER_ENTRIES = 512;
+constexpr uint16_t SCAN_TASK_STACK_BYTES = 8192;
+constexpr uint8_t SCAN_TASK_PRIORITY = 4;
+constexpr char SCAN_TASK_NAME[] = "music-scan";
+
 bool hasSupportedAudioExtension(const char* name) {
     const char* dot = strrchr(name, '.');
     if (dot == nullptr) {
@@ -277,95 +282,168 @@ bool isValidSdFolder(const std::string& path) {
     return true;
 }
 
-} // namespace
+bool isCurrentFolderScan(MusicPlayerContext* context, uint32_t generation) {
+    std::lock_guard lock(context->folderScanMutex);
+    return !context->shutdown.load() && generation == context->folderScanGeneration;
+}
 
-void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path) {
-    if (!isValidSdFolder(path)) {
-        {
-            std::lock_guard lock(context->tracksMutex);
-            context->tracks.clear();
-            context->browserEntries.clear();
-            context->selectedTrackIndex = -1;
-        }
-        {
-            std::lock_guard lock(context->statusMutex);
-            context->statusText = "Choose a folder under /sdcard";
-        }
-        context->folderPath = path;
+// The saved resume track must stay selectable even when the folder listing is capped before reaching it.
+void addPinnedTrack(const std::string& folder, const std::string& trackPath, std::vector<MusicTrack>& tracks,
+                    std::vector<MusicBrowserEntry>& entries) {
+    const size_t separator = trackPath.find_last_of('/');
+    if (separator == std::string::npos || separator != folder.size() || trackPath.compare(0, separator, folder) != 0) {
         return;
     }
-
-    context->folderPath = path;
-    DIR* directory = opendir(path.c_str());
-    if (directory == nullptr && errno == ENOENT && path == "/sdcard/Music") {
-        mkdir(path.c_str(), 0755);
-        directory = opendir(path.c_str());
-    }
-
-    if (directory == nullptr) {
-        {
-            std::lock_guard lock(context->tracksMutex);
-            context->tracks.clear();
-            context->browserEntries.clear();
-            context->selectedTrackIndex = -1;
-        }
-        {
-            std::lock_guard lock(context->statusMutex);
-            context->statusText = "Cannot open folder (check SD card)";
-        }
-        LOG_W(MUSIC_PLAYER_TAG, "Cannot open music folder %s: errno %d", path.c_str(), errno);
+    const std::string name = trackPath.substr(separator + 1);
+    const bool alreadyListed = std::any_of(tracks.begin(), tracks.end(), [&trackPath](const MusicTrack& track) {
+        return track.path == trackPath;
+    });
+    struct stat status {};
+    if (alreadyListed || name.empty() || !hasSupportedAudioExtension(name.c_str()) ||
+        stat(trackPath.c_str(), &status) != 0 || !S_ISREG(status.st_mode)) {
         return;
     }
+    MusicTrack track;
+    track.path = trackPath;
+    readTrackMetadata(track);
+    tracks.push_back(std::move(track));
+    entries.push_back({name, trackPath, false});
+}
 
+void runFolderScan(MusicPlayerContext* context, const std::string& path, uint32_t generation,
+                   const std::string& pinnedTrackPath) {
     std::vector<MusicTrack> scanned;
     std::vector<MusicBrowserEntry> entries;
-    struct dirent* entry;
-    while ((entry = readdir(directory)) != nullptr) {
-        if (entry->d_name[0] == '.') {
-            continue;
-        }
+    std::string scanStatus;
+    int openError = 0;
 
-        const std::string name(entry->d_name);
-        const std::string fullPath = path + "/" + name;
-        struct stat status {};
-        if (stat(fullPath.c_str(), &status) != 0) {
-            continue;
+    if (!isValidSdFolder(path)) {
+        scanStatus = "Choose a folder under /sdcard";
+    } else {
+        DIR* directory = opendir(path.c_str());
+        if (directory == nullptr && errno == ENOENT && path == "/sdcard/Music") {
+            mkdir(path.c_str(), 0755);
+            directory = opendir(path.c_str());
         }
-        if (S_ISDIR(status.st_mode)) {
-            entries.push_back({name, fullPath, true});
-            continue;
-        }
-        if (!S_ISREG(status.st_mode) || !hasSupportedAudioExtension(entry->d_name)) {
-            continue;
-        }
+        if (directory == nullptr) {
+            openError = errno;
+            scanStatus = "Cannot open folder (check SD card)";
+        } else {
+            struct dirent* entry;
+            size_t entryCount = 0;
+            while (isCurrentFolderScan(context, generation) && (entry = readdir(directory)) != nullptr) {
+                if (++entryCount > MAX_FOLDER_ENTRIES) {
+                    break;
+                }
+                if (entry->d_name[0] == '.') {
+                    continue;
+                }
 
-        MusicTrack track;
-        track.path = fullPath;
-        readTrackMetadata(track);
-        scanned.push_back(std::move(track));
-        entries.push_back({name, fullPath, false});
+                const std::string name(entry->d_name);
+                const std::string fullPath = path + "/" + name;
+                struct stat status {};
+                if (stat(fullPath.c_str(), &status) != 0) {
+                    continue;
+                }
+                if (S_ISDIR(status.st_mode)) {
+                    entries.push_back({name, fullPath, true});
+                    continue;
+                }
+                if (!S_ISREG(status.st_mode) || !hasSupportedAudioExtension(entry->d_name)) {
+                    continue;
+                }
+
+                MusicTrack track;
+                track.path = fullPath;
+                readTrackMetadata(track);
+                scanned.push_back(std::move(track));
+                entries.push_back({name, fullPath, false});
+            }
+            closedir(directory);
+
+            if (!pinnedTrackPath.empty() && isCurrentFolderScan(context, generation)) {
+                addPinnedTrack(path, pinnedTrackPath, scanned, entries);
+            }
+            std::sort(scanned.begin(), scanned.end(), [](const MusicTrack& left, const MusicTrack& right) {
+                return strcasecmp(left.title.c_str(), right.title.c_str()) < 0;
+            });
+            std::sort(entries.begin(), entries.end(), [](const MusicBrowserEntry& left, const MusicBrowserEntry& right) {
+                if (left.isDirectory != right.isDirectory) {
+                    return left.isDirectory;
+                }
+                return strcasecmp(left.name.c_str(), right.name.c_str()) < 0;
+            });
+            scanStatus = scanned.empty() ? "No supported audio files found" : "Ready";
+        }
     }
-    closedir(directory);
 
-    std::sort(scanned.begin(), scanned.end(), [](const MusicTrack& left, const MusicTrack& right) {
-        return strcasecmp(left.title.c_str(), right.title.c_str()) < 0;
-    });
-    std::sort(entries.begin(), entries.end(), [](const MusicBrowserEntry& left, const MusicBrowserEntry& right) {
-        if (left.isDirectory != right.isDirectory) {
-            return left.isDirectory;
-        }
-        return strcasecmp(left.name.c_str(), right.name.c_str()) < 0;
-    });
-
-    const bool noTracks = scanned.empty();
     {
-        std::lock_guard lock(context->tracksMutex);
-        context->tracks = std::move(scanned);
-        context->browserEntries = std::move(entries);
-        context->selectedTrackIndex = -1;
+        std::lock_guard lock(context->folderScanMutex);
+        if (context->shutdown.load() || generation != context->folderScanGeneration) {
+            return;
+        }
+        context->folderPath = path;
+        {
+            std::lock_guard tracksLock(context->tracksMutex);
+            std::lock_guard statusLock(context->statusMutex);
+            context->tracks = std::move(scanned);
+            context->browserEntries = std::move(entries);
+            context->selectedTrackIndex = -1;
+            context->statusText = std::move(scanStatus);
+        }
+        context->folderScanCompleted.store(true);
     }
+    if (openError != 0) {
+        LOG_W(MUSIC_PLAYER_TAG, "Cannot open music folder %s: errno %d", path.c_str(), openError);
+    }
+}
+
+void scanTaskEntry(void* param) {
+    auto* context = static_cast<MusicPlayerContext*>(param);
+    while (!context->shutdown.load()) {
+        std::string path;
+        uint32_t generation = 0;
+        bool requested = false;
+        {
+            std::lock_guard lock(context->folderScanMutex);
+            requested = context->folderScanRequested.exchange(false);
+            if (requested) {
+                path = context->pendingFolderPath;
+                generation = context->folderScanGeneration;
+            }
+        }
+        if (requested) {
+            runFolderScan(context, path, generation, {});
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(30));
+        }
+    }
+    context->scanTaskRunning.store(false);
+    vTaskDelete(nullptr);
+}
+
+} // namespace
+
+void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path, const std::string& pinnedTrackPath) {
+    uint32_t generation = 0;
     {
-        std::lock_guard lock(context->statusMutex);
-        context->statusText = noTracks ? "No supported audio files found" : "Ready";
+        std::lock_guard lock(context->folderScanMutex);
+        generation = ++context->folderScanGeneration;
+        context->folderScanCompleted.store(false);
     }
+    runFolderScan(context, path, generation, pinnedTrackPath);
+}
+
+bool musicPlayerStartScanTask(MusicPlayerContext* context) {
+    context->scanTaskRunning.store(true);
+    if (xTaskCreate(scanTaskEntry, SCAN_TASK_NAME, SCAN_TASK_STACK_BYTES, context, SCAN_TASK_PRIORITY, nullptr) != pdPASS) {
+        context->scanTaskRunning.store(false);
+        return false;
+    }
+    return true;
+}
+
+std::string musicPlayerGetFolderPath(MusicPlayerContext* context) {
+    std::lock_guard lock(context->folderScanMutex);
+    return context->folderPath;
 }

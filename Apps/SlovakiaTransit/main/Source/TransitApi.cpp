@@ -13,6 +13,7 @@ namespace {
 
 constexpr size_t MAX_RESPONSE = 96 * 1024;
 constexpr size_t MAX_STOPS = 25;
+constexpr size_t MAX_CONNECTIONS = 25;
 
 std::string encode(const std::string& value) {
     static const char hex[] = "0123456789ABCDEF";
@@ -134,7 +135,9 @@ TransitResult transitParse(const TransitRequest& request, const char* json) {
         } else {
             result.message = "Verify times and transfers on CP.sk; this unofficial service can make mistakes.";
             const cJSON* connection;
+            size_t connectionCount = 0;
             cJSON_ArrayForEach(connection, connections) {
+                if (connectionCount++ == MAX_CONNECTIONS) break;
                 if (!cJSON_IsObject(connection)) {
                     result.message = "Unexpected connection response.";
                     result.connections.clear();
@@ -205,6 +208,10 @@ TransitResult transitParse(const TransitRequest& request, const char* json) {
                         details += "\n";
                     }
                 }
+            }
+            if (result.message.rfind("Verify times", 0) == 0 &&
+                cJSON_GetArraySize(connections) > static_cast<int>(MAX_CONNECTIONS)) {
+                result.message += " Showing the first 25.";
             }
         }
     }

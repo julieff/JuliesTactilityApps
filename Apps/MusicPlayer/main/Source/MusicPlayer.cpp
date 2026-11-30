@@ -48,11 +48,12 @@ void onBackPressed(lv_event_t* event) {
 
 void onParentFolderPressed(lv_event_t* event) {
     auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
-    if (context->folderPath == "/sdcard") {
+    const std::string folderPath = musicPlayerGetFolderPath(context);
+    if (folderPath == "/sdcard") {
         return;
     }
-    const size_t separator = context->folderPath.find_last_of('/');
-    const std::string parent = separator <= 7 ? "/sdcard" : context->folderPath.substr(0, separator);
+    const size_t separator = folderPath.find_last_of('/');
+    const std::string parent = separator <= 7 ? "/sdcard" : folderPath.substr(0, separator);
     scheduleFolderScan(context, parent);
 }
 
@@ -247,17 +248,26 @@ void updateTrackInfo(MusicPlayerContext* context) {
 
 void onFolderTimer(lv_timer_t* timer) {
     auto* context = static_cast<MusicPlayerContext*>(lv_timer_get_user_data(timer));
+    if (!context->folderScanCompleted.exchange(false)) {
+        return;
+    }
+    lv_timer_delete(timer);
     context->folderTimer = nullptr;
-    musicPlayerScanFolder(context, context->pendingFolderPath);
     renderTrackList(context);
     updateTrackInfo(context);
 }
 
 void scheduleFolderScan(MusicPlayerContext* context, const std::string& path) {
-    context->pendingFolderPath = path;
+    {
+        std::lock_guard lock(context->folderScanMutex);
+        context->pendingFolderPath = path;
+        ++context->folderScanGeneration;
+        context->folderScanCompleted.store(false);
+        setStatus(context, "Scanning...");
+        context->folderScanRequested.store(true);
+    }
     if (context->folderTimer == nullptr) {
-        context->folderTimer = lv_timer_create(onFolderTimer, 0, context);
-        lv_timer_set_repeat_count(context->folderTimer, 1);
+        context->folderTimer = lv_timer_create(onFolderTimer, 100, context);
     }
 }
 
@@ -271,6 +281,7 @@ void onBrowserEntryClicked(lv_event_t* event) {
 
     MusicBrowserEntry entry;
     int32_t trackIndex = -1;
+    std::vector<MusicTrack> queue;
     {
         std::lock_guard lock(context->tracksMutex);
         const auto found = std::find_if(context->browserEntries.begin(), context->browserEntries.end(),
@@ -286,6 +297,7 @@ void onBrowserEntryClicked(lv_event_t* event) {
                 if (context->tracks[i].path == entry.path) {
                     trackIndex = static_cast<int32_t>(i);
                     context->selectedTrackIndex = trackIndex;
+                    queue = context->tracks;
                     break;
                 }
             }
@@ -294,7 +306,7 @@ void onBrowserEntryClicked(lv_event_t* event) {
     if (entry.isDirectory) {
         scheduleFolderScan(context, entry.path);
     } else if (trackIndex >= 0) {
-        musicPlayerRequestStart(context, trackIndex);
+        musicPlayerRequestStartWithQueue(context, std::move(queue), trackIndex);
         updateTrackInfo(context);
     }
 }
@@ -305,9 +317,11 @@ void renderTrackList(MusicPlayerContext* context) {
     }
     lv_obj_clean(context->browserList);
 
+    std::lock_guard folderLock(context->folderScanMutex);
+    const std::string folderPath = context->folderPath;
     std::lock_guard lock(context->tracksMutex);
     if (context->browserPathLabel != nullptr) {
-        lv_label_set_text(context->browserPathLabel, context->folderPath.c_str());
+        lv_label_set_text(context->browserPathLabel, folderPath.c_str());
     }
     if (context->browserEntries.empty()) {
         auto* emptyLabel = lv_label_create(context->browserList);
@@ -336,9 +350,7 @@ void onScanPressed(lv_event_t* event) {
     auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
     const char* text = lv_textarea_get_text(context->folderInput);
     musicPlayerRequestStop(context);
-    musicPlayerScanFolder(context, text == nullptr ? "" : text);
-    renderTrackList(context);
-    updateTrackInfo(context);
+    scheduleFolderScan(context, text == nullptr ? "" : text);
 }
 
 void selectAndPlay(MusicPlayerContext* context, int32_t index) {
@@ -464,7 +476,8 @@ void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coo
     auto* folderRow = createRow(folderCard);
     context->folderInput = lv_textarea_create(folderRow);
     lv_textarea_set_one_line(context->folderInput, true);
-    lv_textarea_set_text(context->folderInput, context->folderPath.c_str());
+    const std::string folderPath = musicPlayerGetFolderPath(context);
+    lv_textarea_set_text(context->folderInput, folderPath.c_str());
     lv_obj_set_flex_grow(context->folderInput, 1);
     auto* scanButton = lvgl_text_button_create(folderRow);
     setButtonText(scanButton, "Scan");
@@ -553,6 +566,10 @@ void createMiniPlayer(lv_obj_t* parent, MusicPlayerContext* context) {
 
     auto* playButton = lv_button_create(miniPlayer);
     lv_obj_set_size(playButton, LV_DPX(38), LV_DPX(42));
+    lv_obj_set_style_bg_color(playButton, lv_color_black(), LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(playButton, LV_OPA_COVER, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_color(playButton, lv_color_white(), LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(playButton, LV_DPX(2), LV_STATE_DEFAULT);
     context->miniPlayButtonLabel = lv_label_create(playButton);
     lv_label_set_text(context->miniPlayButtonLabel, LV_SYMBOL_PLAY);
     lv_obj_set_style_text_color(context->miniPlayButtonLabel, lv_color_white(), LV_STATE_DEFAULT);
@@ -561,6 +578,10 @@ void createMiniPlayer(lv_obj_t* parent, MusicPlayerContext* context) {
 
     auto* nextButton = lv_button_create(miniPlayer);
     lv_obj_set_size(nextButton, LV_DPX(38), LV_DPX(42));
+    lv_obj_set_style_bg_color(nextButton, lv_color_black(), LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(nextButton, LV_OPA_COVER, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_color(nextButton, lv_color_white(), LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(nextButton, LV_DPX(2), LV_STATE_DEFAULT);
     auto* nextLabel = lv_label_create(nextButton);
     lv_label_set_text(nextLabel, LV_SYMBOL_NEXT);
     lv_obj_set_style_text_color(nextLabel, lv_color_white(), LV_STATE_DEFAULT);
@@ -587,7 +608,8 @@ void createLibraryWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coor
     context->browserPathLabel = lv_label_create(pathRow);
     lv_obj_set_flex_grow(context->browserPathLabel, 1);
     lv_label_set_long_mode(context->browserPathLabel, LV_LABEL_LONG_MODE_DOTS);
-    lv_label_set_text(context->browserPathLabel, context->folderPath.c_str());
+    const std::string folderPath = musicPlayerGetFolderPath(context);
+    lv_label_set_text(context->browserPathLabel, folderPath.c_str());
     auto* parentButton = lv_button_create(pathRow);
     setButtonText(parentButton, LV_SYMBOL_LEFT);
     lv_obj_add_event_cb(parentButton, onParentFolderPressed, LV_EVENT_CLICKED, context);
@@ -683,6 +705,14 @@ void onRefreshTimer(lv_timer_t* timer) {
     auto* context = static_cast<MusicPlayerContext*>(lv_timer_get_user_data(timer));
     if (context == nullptr) {
         return;
+    }
+
+    if (context->folderScanCompleted.exchange(false)) {
+        if (context->folderTimer != nullptr) {
+            lv_timer_delete(context->folderTimer);
+            context->folderTimer = nullptr;
+        }
+        renderTrackList(context);
     }
 
     const MusicPlaybackState state = context->playbackState.load();
