@@ -7,9 +7,10 @@
 #include <cstring>
 
 constexpr size_t MAX_MP3_FRAME_SIZE = 2048;
+constexpr size_t MP3_SYNC_SCAN_LIMIT = 256;
 // MP3 frames may depend on compressed data in preceding frames (the bit reservoir).
 constexpr size_t MP3_WARMUP_FRAMES = 40;
-enum class Mp3FrameRead { Frame, End, Error, Unsupported };
+enum class Mp3FrameRead { Frame, Continue, End, Error, Unsupported };
 
 struct Mp3FrameHistory {
     std::array<long, MP3_WARMUP_FRAMES> offsets {};
@@ -44,6 +45,7 @@ inline size_t mp3FrameSize(const uint8_t* header) {
 
 inline Mp3FrameRead mp3ReadFrame(FILE* file, std::array<uint8_t, MAX_MP3_FRAME_SIZE>& buffer,
                                  size_t* length, long* offset) {
+    size_t scanned = 0;
     for (;;) {
         const long start = ftell(file);
         if (start < 0) return Mp3FrameRead::Error;
@@ -71,5 +73,6 @@ inline Mp3FrameRead mp3ReadFrame(FILE* file, std::array<uint8_t, MAX_MP3_FRAME_S
             return Mp3FrameRead::Frame;
         }
         if (fseek(file, start + 1, SEEK_SET) != 0) return Mp3FrameRead::Error;
+        if (++scanned == MP3_SYNC_SCAN_LIMIT) return Mp3FrameRead::Continue;
     }
 }

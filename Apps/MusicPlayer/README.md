@@ -21,4 +21,4 @@ MP3 decoding is provided by Tactility's ESP audio-decoder module, so this app is
 
 Turn on **Resume playback** in Settings to remember the last track and position. After reopening the app, press Play to continue; playback does not start automatically. Stopping and playing the same track also resumes it. Selecting another track replaces the saved position, and a finished track is cleared. Turning the switch off clears the saved position.
 
-The position is saved when paused, stopped, or the app closes, and approximately every 15 seconds during playback. After an unexpected shutdown it can therefore be up to 15 seconds behind. Resume seeks directly to a nearby MP3 frame and decodes a short warm-up before playing. The original SD card and unchanged track must still be available.
+The position is saved when paused, stopped, or the app closes, and approximately every 15 seconds during playback. After an unexpected shutdown it can therefore be up to 15 seconds behind. Resume seeks directly to a nearby MP3 frame and decodes a short warm-up before playing. The original SD card and track must still be available; if the track has changed, it starts from the beginning.

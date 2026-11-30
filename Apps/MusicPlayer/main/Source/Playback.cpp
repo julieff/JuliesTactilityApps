@@ -62,6 +62,7 @@ void saveResumeState(MusicPlayerContext* context, const MusicResumeState* curren
 
     Preferences* preferences = openResumePreferences();
     if (preferences == nullptr) {
+        context->resumeSettingsDirty.store(true);
         setStatus(context, "Cannot save playback settings");
         return;
     }
@@ -146,15 +147,21 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     checkpoint.fileSize = fileInfo.st_size;
     checkpoint.modifiedTime = fileInfo.st_mtime;
     if (context->resumeEnabled.load() && context->resume.path == track.path) {
-        checkpoint = context->resume;
-        if (checkpoint.fileSize != fileInfo.st_size || checkpoint.modifiedTime != fileInfo.st_mtime ||
-            checkpoint.warmupOffset < 0 || checkpoint.targetOffset < checkpoint.warmupOffset ||
-            checkpoint.targetOffset > fileInfo.st_size || checkpoint.warmupOffset > LONG_MAX ||
-            fseek(file, static_cast<long>(checkpoint.warmupOffset), SEEK_SET) != 0) {
-            LOG_W(MUSIC_PLAYER_TAG, "Saved position is invalid for %s", track.path.c_str());
-            setStatus(context, "Saved position is invalid");
-            fclose(file);
-            return false;
+        const MusicResumeState& saved = context->resume;
+        if (saved.fileSize != fileInfo.st_size || saved.modifiedTime != fileInfo.st_mtime ||
+            saved.warmupOffset < 0 || saved.targetOffset < saved.warmupOffset ||
+            saved.targetOffset > fileInfo.st_size || saved.warmupOffset > LONG_MAX) {
+            LOG_W(MUSIC_PLAYER_TAG, "Saved position is invalid for %s; starting over", track.path.c_str());
+            setStatus(context, "Saved position invalid; starting over");
+            saveResumeState(context, &checkpoint, true);
+        } else {
+            checkpoint = saved;
+            if (fseek(file, static_cast<long>(checkpoint.warmupOffset), SEEK_SET) != 0) {
+                LOG_E(MUSIC_PLAYER_TAG, "Cannot seek %s to saved position", track.path.c_str());
+                setStatus(context, "Cannot seek track");
+                fclose(file);
+                return false;
+            }
         }
     }
     const int64_t resumeTarget = checkpoint.targetOffset;
@@ -217,6 +224,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         size_t inputLength = 0;
         long frameOffset = 0;
         const Mp3FrameRead read = mp3ReadFrame(file, input, &inputLength, &frameOffset);
+        if (read == Mp3FrameRead::Continue) continue;
         if (read != Mp3FrameRead::Frame) {
             if (read == Mp3FrameRead::Unsupported) {
                 LOG_E(MUSIC_PLAYER_TAG, "Free-format MP3 is unsupported");
@@ -227,9 +235,9 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
                 setStatus(context, "MP3 frame read failed");
                 success = false;
             }
-            foundFrame = true;
             break;
         }
+        foundFrame = true;
         if (frameOffset >= resumeTarget) reachedTarget = true;
         history.add(frameOffset);
 

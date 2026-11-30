@@ -63,6 +63,19 @@ int main() {
 
     file = tmpfile();
     assert(file != nullptr);
+    std::vector<uint8_t> longGap(MP3_SYNC_SCAN_LIMIT * 2 + 3, 0);
+    assert(fwrite(longGap.data(), 1, longGap.size(), file) == longGap.size());
+    assert(fwrite(frame.data(), 1, frame.size(), file) == frame.size());
+    rewind(file);
+    assert(mp3ReadFrame(file, buffer, &length, &offset) == Mp3FrameRead::Continue);
+    assert(ftell(file) == static_cast<long>(MP3_SYNC_SCAN_LIMIT));
+    assert(mp3ReadFrame(file, buffer, &length, &offset) == Mp3FrameRead::Continue);
+    assert(mp3ReadFrame(file, buffer, &length, &offset) == Mp3FrameRead::Frame);
+    assert(offset == static_cast<long>(longGap.size()));
+    fclose(file);
+
+    file = tmpfile();
+    assert(file != nullptr);
     for (size_t i = 0; i < 1000; ++i) {
         assert(fwrite(frame.data(), 1, frame.size(), file) == frame.size());
     }
