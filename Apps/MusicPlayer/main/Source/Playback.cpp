@@ -1,57 +1,27 @@
 #include "MusicPlayer.h"
+#include "Mp3Frame.h"
 
+#include <app/paths.h>
 #include <tactility/device.h>
 #include <tactility/drivers/audio_codec.h>
 #include <tactility/drivers/audio_stream.h>
 #include <tactility/esp_audio_simple_dec.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
+#include <tactility/preferences.h>
 
+#include <array>
+#include <climits>
 #include <cstdio>
 #include <cstring>
-#include <strings.h>
-#include <vector>
+#include <sys/stat.h>
+#include <utility>
 
 namespace {
 
-esp_audio_simple_dec_type_t getDecoderType(const std::string& path) {
-    const size_t dot = path.find_last_of('.');
-    if (dot == std::string::npos) {
-        return ESP_AUDIO_SIMPLE_DEC_TYPE_MP3;
-    }
-
-    const std::string extension = path.substr(dot + 1);
-    if (strcasecmp(extension.c_str(), "mp3") == 0) {
-        return ESP_AUDIO_SIMPLE_DEC_TYPE_MP3;
-    }
-    if (strcasecmp(extension.c_str(), "flac") == 0) {
-        return ESP_AUDIO_SIMPLE_DEC_TYPE_FLAC;
-    }
-    if (strcasecmp(extension.c_str(), "wav") == 0) {
-        return ESP_AUDIO_SIMPLE_DEC_TYPE_WAV;
-    }
-    if (strcasecmp(extension.c_str(), "m4a") == 0) {
-        return ESP_AUDIO_SIMPLE_DEC_TYPE_M4A;
-    }
-    return ESP_AUDIO_SIMPLE_DEC_TYPE_MP3;
-}
-
-const char* getFormatName(esp_audio_simple_dec_type_t decoderType) {
-    switch (decoderType) {
-        case ESP_AUDIO_SIMPLE_DEC_TYPE_FLAC:
-            return "FLAC";
-        case ESP_AUDIO_SIMPLE_DEC_TYPE_WAV:
-            return "WAV";
-        case ESP_AUDIO_SIMPLE_DEC_TYPE_M4A:
-            return "M4A";
-        default:
-            return "MP3";
-    }
-}
-
-constexpr size_t INPUT_BUFFER_SIZE = 16384;
 constexpr size_t INITIAL_OUTPUT_BUFFER_SIZE = 32768;
 constexpr size_t MAX_OUTPUT_BUFFER_SIZE = 4 * 1024 * 1024;
+constexpr uint32_t CHECKPOINT_INTERVAL_SECONDS = 15;
 constexpr uint16_t PLAYBACK_TASK_STACK_BYTES = 8192;
 constexpr uint8_t PLAYBACK_TASK_PRIORITY = 8;
 constexpr char PLAYBACK_TASK_NAME[] = "music-player";
@@ -61,11 +31,53 @@ void setStatus(MusicPlayerContext* context, const std::string& status) {
     context->statusText = status;
 }
 
+Preferences* openResumePreferences() {
+    char path[256];
+    const error_t error = app_paths_get_user_data_path("tactility.musicplayer", "playback.properties", path, sizeof(path));
+    if (error != ERROR_NONE) {
+        LOG_E(MUSIC_PLAYER_TAG, "Cannot resolve playback settings path: %d", error);
+        return nullptr;
+    }
+    Preferences* preferences = preferences_open(path);
+    if (preferences == nullptr) LOG_E(MUSIC_PLAYER_TAG, "Cannot open playback settings");
+    return preferences;
+}
+
+void saveResumeState(MusicPlayerContext* context, const MusicResumeState* current, bool force) {
+    const bool dirty = context->resumeSettingsDirty.exchange(false);
+    const bool enabled = context->resumeEnabled.load();
+    if (!enabled && !dirty) return;
+    if (enabled && current != nullptr) {
+        if (!force && !dirty && current->path == context->resume.path &&
+            current->positionMillis >= context->resume.positionMillis &&
+            current->positionMillis - context->resume.positionMillis < CHECKPOINT_INTERVAL_SECONDS * 1000) {
+            return;
+        }
+        context->resume = *current;
+    } else if (!enabled) {
+        context->resume = {};
+    } else if (!force && !dirty) {
+        return;
+    }
+
+    Preferences* preferences = openResumePreferences();
+    if (preferences == nullptr) {
+        setStatus(context, "Cannot save playback settings");
+        return;
+    }
+    preferences_put_bool(preferences, "resume_enabled", enabled);
+    preferences_put_string(preferences, "track", context->resume.path.c_str());
+    preferences_put_int64(preferences, "position_ms", context->resume.positionMillis);
+    preferences_put_int64(preferences, "warmup_offset", context->resume.warmupOffset);
+    preferences_put_int64(preferences, "target_offset", context->resume.targetOffset);
+    preferences_put_int64(preferences, "file_size", context->resume.fileSize);
+    preferences_put_int64(preferences, "modified_time", context->resume.modifiedTime);
+    preferences_close(preferences);
+}
+
 bool getTrack(MusicPlayerContext* context, int32_t index, MusicTrack* output) {
     std::lock_guard lock(context->tracksMutex);
-    if (index < 0 || static_cast<size_t>(index) >= context->playbackQueue.size()) {
-        return false;
-    }
+    if (index < 0 || static_cast<size_t>(index) >= context->playbackQueue.size()) return false;
     *output = context->playbackQueue[static_cast<size_t>(index)];
     return true;
 }
@@ -74,22 +86,23 @@ bool shouldStop(const MusicPlayerContext* context) {
     return context->shutdown.load() || context->stopRequested.load();
 }
 
-bool waitWhilePaused(MusicPlayerContext* context) {
+bool waitWhilePaused(MusicPlayerContext* context, const MusicResumeState& checkpoint) {
+    bool saved = false;
     while (context->pauseRequested.load() && !shouldStop(context)) {
         context->playbackState.store(MusicPlaybackState::Paused);
+        saveResumeState(context, &checkpoint, !saved);
+        saved = true;
         vTaskDelay(pdMS_TO_TICKS(40));
     }
-    if (!shouldStop(context)) {
-        context->playbackState.store(MusicPlaybackState::Playing);
-    }
+    if (!shouldStop(context)) context->playbackState.store(MusicPlaybackState::Playing);
     return !shouldStop(context);
 }
 
 bool writeDecoded(AudioStreamHandle stream, const uint8_t* data, size_t length, MusicPlayerContext* context,
-                  uint32_t byteRate, uint64_t* bytesPlayed) {
+                  const MusicResumeState& checkpoint, uint32_t byteRate, uint64_t* bytesPlayed) {
     size_t offset = 0;
     uint8_t consecutiveTimeouts = 0;
-    while (offset < length && waitWhilePaused(context)) {
+    while (offset < length && waitWhilePaused(context, checkpoint)) {
         size_t bytesWritten = 0;
         const error_t error = audio_stream_write(stream, data + offset, length - offset, &bytesWritten, pdMS_TO_TICKS(250));
         if (error == ERROR_TIMEOUT) {
@@ -108,7 +121,7 @@ bool writeDecoded(AudioStreamHandle stream, const uint8_t* data, size_t length, 
         consecutiveTimeouts = 0;
         offset += bytesWritten;
         *bytesPlayed += bytesWritten;
-        context->currentTimeSeconds.store(byteRate == 0 ? 0 : static_cast<uint32_t>(*bytesPlayed / byteRate));
+        context->currentTimeSeconds.store(static_cast<uint32_t>(*bytesPlayed / byteRate));
     }
     return offset == length;
 }
@@ -120,22 +133,43 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         setStatus(context, "Cannot open track");
         return false;
     }
+    struct stat fileInfo {};
+    if (stat(track.path.c_str(), &fileInfo) != 0) {
+        LOG_E(MUSIC_PLAYER_TAG, "Cannot stat %s", track.path.c_str());
+        setStatus(context, "Cannot read track information");
+        fclose(file);
+        return false;
+    }
 
-    {
-        std::lock_guard lock(context->outputMutex);
-        if (context->selectedOutputName.empty()) {
+    MusicResumeState checkpoint {};
+    checkpoint.path = track.path;
+    checkpoint.fileSize = fileInfo.st_size;
+    checkpoint.modifiedTime = fileInfo.st_mtime;
+    if (context->resumeEnabled.load() && context->resume.path == track.path) {
+        checkpoint = context->resume;
+        if (checkpoint.fileSize != fileInfo.st_size || checkpoint.modifiedTime != fileInfo.st_mtime ||
+            checkpoint.warmupOffset < 0 || checkpoint.targetOffset < checkpoint.warmupOffset ||
+            checkpoint.targetOffset > fileInfo.st_size || checkpoint.warmupOffset > LONG_MAX ||
+            fseek(file, static_cast<long>(checkpoint.warmupOffset), SEEK_SET) != 0) {
+            LOG_W(MUSIC_PLAYER_TAG, "Saved position is invalid for %s", track.path.c_str());
+            setStatus(context, "Saved position is invalid");
             fclose(file);
-            setStatus(context, "Select an audio output");
             return false;
         }
     }
+    const int64_t resumeTarget = checkpoint.targetOffset;
+    context->currentTimeSeconds.store(static_cast<uint32_t>(checkpoint.positionMillis / 1000));
 
     std::string outputName;
     {
         std::lock_guard lock(context->outputMutex);
         outputName = context->selectedOutputName;
     }
-
+    if (outputName.empty()) {
+        fclose(file);
+        setStatus(context, "Select an audio output");
+        return false;
+    }
     Device* outputDevice = nullptr;
     if (device_get_by_name(outputName.c_str(), &outputDevice) != ERROR_NONE || outputDevice == nullptr) {
         fclose(file);
@@ -143,162 +177,161 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         return false;
     }
 
-    const esp_audio_simple_dec_type_t decoderType = getDecoderType(track.path);
-    const char* formatName = getFormatName(decoderType);
     esp_audio_simple_dec_cfg_t decoderConfig {};
-    decoderConfig.dec_type = decoderType;
-    decoderConfig.use_frame_dec = false;
+    decoderConfig.dec_type = ESP_AUDIO_SIMPLE_DEC_TYPE_MP3;
+    decoderConfig.use_frame_dec = true;
     esp_audio_simple_dec_handle_t decoder = nullptr;
     const esp_audio_err_t decoderError = esp_audio_simple_dec_open(&decoderConfig, &decoder);
     if (decoderError != ESP_AUDIO_ERR_OK || decoder == nullptr) {
+        LOG_E(MUSIC_PLAYER_TAG, "MP3 decoder open failed: %d", decoderError);
+        setStatus(context, "MP3 decoder unavailable");
         device_put(outputDevice);
         fclose(file);
-        LOG_E(MUSIC_PLAYER_TAG, "%s decoder open failed: %d", formatName, decoderError);
-        setStatus(context, (std::string(formatName) + " decoder unavailable").c_str());
         return false;
     }
-
-    std::vector<uint8_t> input(INPUT_BUFFER_SIZE);
     size_t decodedSize = INITIAL_OUTPUT_BUFFER_SIZE;
     uint8_t* decoded = static_cast<uint8_t*>(memory_alloc(decodedSize));
     if (decoded == nullptr) {
+        setStatus(context, "Out of memory");
+        LOG_E(MUSIC_PLAYER_TAG, "Could not allocate MP3 decode output");
         esp_audio_simple_dec_close(decoder);
         device_put(outputDevice);
         fclose(file);
-        LOG_E(MUSIC_PLAYER_TAG, "Could not allocate %s decode output", formatName);
-        setStatus(context, "Out of memory");
         return false;
     }
-    size_t inputLength = 0;
-    bool endOfFile = false;
-    bool success = true;
+
+    std::array<uint8_t, MAX_MP3_FRAME_SIZE> input {};
+    Mp3FrameHistory history {};
     uint64_t bytesPlayed = 0;
     uint32_t byteRate = 0;
     AudioStreamHandle stream = nullptr;
-
+    bool success = true;
+    bool reachedTarget = resumeTarget == 0;
+    bool foundFrame = false;
     setStatus(context, "Playing");
-    while (!shouldStop(context) && success) {
-        if (!waitWhilePaused(context)) {
+    saveResumeState(context, &checkpoint, true);
+
+    while (!shouldStop(context)) {
+        if (!waitWhilePaused(context, checkpoint)) break;
+        saveResumeState(context, &checkpoint, false);
+        size_t inputLength = 0;
+        long frameOffset = 0;
+        const Mp3FrameRead read = mp3ReadFrame(file, input, &inputLength, &frameOffset);
+        if (read != Mp3FrameRead::Frame) {
+            if (read == Mp3FrameRead::Unsupported) {
+                LOG_E(MUSIC_PLAYER_TAG, "Free-format MP3 is unsupported");
+                setStatus(context, "Free-format MP3 unsupported");
+                success = false;
+            } else if (read == Mp3FrameRead::Error || (!foundFrame && resumeTarget == 0)) {
+                LOG_E(MUSIC_PLAYER_TAG, "MP3 frame read failed for %s", track.path.c_str());
+                setStatus(context, "MP3 frame read failed");
+                success = false;
+            }
+            foundFrame = true;
             break;
         }
-
-        if (inputLength == 0 && !endOfFile) {
-            const size_t bytesRead = fread(input.data(), 1, input.size(), file);
-            inputLength = bytesRead;
-            endOfFile = bytesRead < input.size();
-            if (bytesRead == 0 && ferror(file)) {
-                LOG_E(MUSIC_PLAYER_TAG, "Read failed for %s", track.path.c_str());
-                setStatus(context, "Track read failed");
-                success = false;
-                break;
-            }
-        }
+        if (frameOffset >= resumeTarget) reachedTarget = true;
+        history.add(frameOffset);
 
         esp_audio_simple_dec_raw_t raw {};
         raw.buffer = input.data();
         raw.len = static_cast<uint32_t>(inputLength);
-        raw.eos = endOfFile;
-        esp_audio_simple_dec_out_t frame {};
-        frame.buffer = decoded;
-        frame.len = static_cast<uint32_t>(decodedSize);
-
-        const esp_audio_err_t result = esp_audio_simple_dec_process(decoder, &raw, &frame);
-        if (result == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH) {
-            if (frame.needed_size == 0 || frame.needed_size > MAX_OUTPUT_BUFFER_SIZE) {
-                LOG_E(MUSIC_PLAYER_TAG, "%s decoder requested an invalid output size: %u", formatName,
-                      frame.needed_size);
-                setStatus(context, (std::string(formatName) + " decode failed").c_str());
-                success = false;
-                break;
-            }
-            uint8_t* resized = static_cast<uint8_t*>(memory_realloc(decoded, frame.needed_size));
-            if (resized == nullptr) {
-                LOG_E(MUSIC_PLAYER_TAG, "Could not allocate %s decode output", formatName);
-                setStatus(context, "Out of memory");
-                success = false;
-                break;
-            }
-            decoded = resized;
-            decodedSize = frame.needed_size;
-            continue;
-        }
-        if (result != ESP_AUDIO_ERR_OK && result != ESP_AUDIO_ERR_CONTINUE && result != ESP_AUDIO_ERR_DATA_LACK) {
-            LOG_E(MUSIC_PLAYER_TAG, "%s decode failed: %d", formatName, result);
-            setStatus(context, (std::string(formatName) + " decode failed").c_str());
-            success = false;
-            break;
-        }
-        if (raw.consumed > inputLength) {
-            LOG_E(MUSIC_PLAYER_TAG, "%s decoder consumed beyond input", formatName);
-            setStatus(context, (std::string(formatName) + " decode failed").c_str());
-            success = false;
-            break;
-        }
-        if (raw.consumed > 0) {
-            inputLength -= raw.consumed;
-            if (inputLength > 0) {
-                memmove(input.data(), input.data() + raw.consumed, inputLength);
-            }
-        }
-
-        if (frame.decoded_size > decodedSize) {
-            LOG_E(MUSIC_PLAYER_TAG, "%s decoder returned an invalid output size", formatName);
-            setStatus(context, (std::string(formatName) + " decode failed").c_str());
-            success = false;
-            break;
-        }
-        if (frame.decoded_size > 0) {
-            esp_audio_simple_dec_info_t info {};
-            if (esp_audio_simple_dec_get_info(decoder, &info) != ESP_AUDIO_ERR_OK || info.sample_rate == 0 ||
-                info.channel == 0 || info.bits_per_sample == 0) {
-                setStatus(context, (std::string("Could not read ") + formatName + " format").c_str());
-                success = false;
-                break;
-            }
-            if (stream == nullptr) {
-                AudioStreamConfig config {};
-                config.sample_rate = info.sample_rate;
-                config.bits_per_sample = info.bits_per_sample;
-                config.channels = info.channel;
-                const error_t openError = audio_stream_open_output(outputDevice, &config, &stream);
-                if (openError != ERROR_NONE) {
-                    LOG_E(MUSIC_PLAYER_TAG, "Audio output open failed: %d", openError);
-                    setStatus(context, "Cannot open audio output");
+        bool wroteFrame = false;
+        while (raw.len > 0 && !shouldStop(context)) {
+            esp_audio_simple_dec_out_t frame {};
+            frame.buffer = decoded;
+            frame.len = static_cast<uint32_t>(decodedSize);
+            raw.consumed = 0;
+            const esp_audio_err_t result = esp_audio_simple_dec_process(decoder, &raw, &frame);
+            if (result == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH && frame.needed_size > decodedSize &&
+                frame.needed_size <= MAX_OUTPUT_BUFFER_SIZE && raw.consumed == 0) {
+                uint8_t* resized = static_cast<uint8_t*>(memory_realloc(decoded, frame.needed_size));
+                if (resized == nullptr) {
+                    LOG_E(MUSIC_PLAYER_TAG, "Could not resize MP3 decode output");
+                    setStatus(context, "Out of memory");
                     success = false;
                     break;
                 }
-                byteRate = info.sample_rate * info.channel * (info.bits_per_sample / 8);
+                decoded = resized;
+                decodedSize = frame.needed_size;
+                continue;
             }
-            if (byteRate == 0 ||
-                !writeDecoded(stream, decoded, frame.decoded_size, context, byteRate, &bytesPlayed)) {
+            if (result == ESP_AUDIO_ERR_FAIL && !reachedTarget) {
+                LOG_W(MUSIC_PLAYER_TAG, "MP3 decoder warm-up skipped a frame");
+                break;
+            }
+            if ((result != ESP_AUDIO_ERR_OK && result != ESP_AUDIO_ERR_CONTINUE && result != ESP_AUDIO_ERR_DATA_LACK) ||
+                raw.consumed > raw.len || frame.decoded_size > decodedSize) {
+                LOG_E(MUSIC_PLAYER_TAG, "MP3 decode failed: %d", result);
+                setStatus(context, "MP3 decode failed");
                 success = false;
                 break;
             }
-        } else if (raw.consumed == 0 && inputLength == input.size() && !endOfFile) {
-            LOG_E(MUSIC_PLAYER_TAG, "%s decoder cannot consume input buffer", formatName);
-            setStatus(context, (std::string(formatName) + " decode stalled").c_str());
+            if (frame.decoded_size > 0 && reachedTarget) {
+                esp_audio_simple_dec_info_t info {};
+                if (esp_audio_simple_dec_get_info(decoder, &info) != ESP_AUDIO_ERR_OK || info.sample_rate == 0 ||
+                    info.channel == 0 || info.bits_per_sample == 0) {
+                    setStatus(context, "Could not read MP3 format");
+                    success = false;
+                    break;
+                }
+                if (stream == nullptr) {
+                    AudioStreamConfig config {};
+                    config.sample_rate = info.sample_rate;
+                    config.bits_per_sample = info.bits_per_sample;
+                    config.channels = info.channel;
+                    const error_t error = audio_stream_open_output(outputDevice, &config, &stream);
+                    if (error != ERROR_NONE) {
+                        LOG_E(MUSIC_PLAYER_TAG, "Audio output open failed: %d", error);
+                        setStatus(context, "Cannot open audio output");
+                        success = false;
+                        break;
+                    }
+                    byteRate = info.sample_rate * info.channel * (info.bits_per_sample / 8);
+                    const uint32_t sampleSize = info.channel * (info.bits_per_sample / 8);
+                    bytesPlayed = static_cast<uint64_t>(checkpoint.positionMillis) * byteRate / 1000;
+                    if (sampleSize != 0) bytesPlayed -= bytesPlayed % sampleSize;
+                }
+                if (byteRate == 0 ||
+                    !writeDecoded(stream, decoded, frame.decoded_size, context, checkpoint, byteRate, &bytesPlayed)) {
+                    success = false;
+                    break;
+                }
+                wroteFrame = true;
+            }
+            if (raw.consumed == 0) {
+                if (result == ESP_AUDIO_ERR_DATA_LACK && !reachedTarget) break;
+                LOG_E(MUSIC_PLAYER_TAG, "MP3 decoder did not consume a frame");
+                setStatus(context, "MP3 decode stalled");
+                success = false;
+                break;
+            }
+            raw.buffer += raw.consumed;
+            raw.len -= raw.consumed;
+        }
+        if (!success || shouldStop(context)) break;
+        if (!wroteFrame) continue;
+        const long nextOffset = ftell(file);
+        if (nextOffset < 0) {
+            setStatus(context, "Cannot read MP3 position");
             success = false;
             break;
-        } else if (raw.consumed == 0 && frame.decoded_size == 0 && !endOfFile) {
-            const size_t bytesRead = fread(input.data() + inputLength, 1, input.size() - inputLength, file);
-            inputLength += bytesRead;
-            endOfFile = bytesRead == 0 || inputLength < input.size();
-            if (bytesRead == 0 && ferror(file)) {
-                LOG_E(MUSIC_PLAYER_TAG, "Read failed for %s", track.path.c_str());
-                setStatus(context, "Track read failed");
-                success = false;
-                break;
-            }
-        } else if (raw.consumed == 0 && frame.decoded_size == 0 && endOfFile) {
-            break;
         }
+        checkpoint.warmupOffset = history.warmupOffset();
+        checkpoint.targetOffset = nextOffset;
+        checkpoint.positionMillis = static_cast<int64_t>(bytesPlayed * 1000 / byteRate);
+        saveResumeState(context, &checkpoint, false);
     }
 
+    if (success && !shouldStop(context)) {
+        context->resume = {};
+        saveResumeState(context, nullptr, true);
+    } else {
+        saveResumeState(context, &checkpoint, true);
+    }
     if (stream != nullptr) {
-        const error_t closeError = audio_stream_close(stream);
-        if (closeError != ERROR_NONE) {
-            LOG_W(MUSIC_PLAYER_TAG, "Audio output close failed: %d", closeError);
-        }
+        const error_t error = audio_stream_close(stream);
+        if (error != ERROR_NONE) LOG_W(MUSIC_PLAYER_TAG, "Audio output close failed: %d", error);
     }
     esp_audio_simple_dec_close(decoder);
     memory_free(decoded);
@@ -318,12 +351,41 @@ void consumePendingStart(MusicPlayerContext* context, int32_t* trackIndex) {
 
 } // namespace
 
+void musicPlayerLoadResumeState(MusicPlayerContext* context) {
+    Preferences* preferences = openResumePreferences();
+    if (preferences == nullptr) {
+        setStatus(context, "Cannot load playback settings");
+        return;
+    }
+    bool enabled = false;
+    preferences_opt_bool(preferences, "resume_enabled", &enabled);
+    context->resumeEnabled.store(enabled);
+    if (enabled) {
+        char path[1024] = {};
+        int64_t milliseconds = 0;
+        MusicResumeState state {};
+        const error_t error = preferences_opt_string(preferences, "track", path, sizeof(path));
+        if (error == ERROR_NONE && path[0] != '\0' &&
+            preferences_opt_int64(preferences, "position_ms", &milliseconds) && milliseconds >= 0 &&
+            milliseconds / 1000 <= UINT32_MAX &&
+            preferences_opt_int64(preferences, "warmup_offset", &state.warmupOffset) &&
+            preferences_opt_int64(preferences, "target_offset", &state.targetOffset) &&
+            preferences_opt_int64(preferences, "file_size", &state.fileSize) &&
+            preferences_opt_int64(preferences, "modified_time", &state.modifiedTime)) {
+            state.path = path;
+            state.positionMillis = milliseconds;
+            context->resume = std::move(state);
+        } else if (error != ERROR_NOT_FOUND && (error != ERROR_NONE || path[0] != '\0')) {
+            LOG_W(MUSIC_PLAYER_TAG, "Invalid saved playback position: %d", error);
+        }
+    }
+    preferences_close(preferences);
+}
+
 void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex) {
     {
         std::lock_guard lock(context->tracksMutex);
-        if (trackIndex < 0 || static_cast<size_t>(trackIndex) >= context->tracks.size()) {
-            return;
-        }
+        if (trackIndex < 0 || static_cast<size_t>(trackIndex) >= context->tracks.size()) return;
         context->playbackQueue = context->tracks;
     }
     musicPlayerRequestQueueStart(context, trackIndex);
@@ -332,9 +394,7 @@ void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex) {
 void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackIndex) {
     {
         std::lock_guard lock(context->tracksMutex);
-        if (trackIndex < 0 || static_cast<size_t>(trackIndex) >= context->playbackQueue.size()) {
-            return;
-        }
+        if (trackIndex < 0 || static_cast<size_t>(trackIndex) >= context->playbackQueue.size()) return;
     }
     {
         std::lock_guard lock(context->controlMutex);
@@ -357,22 +417,20 @@ void musicPlayerRequestStop(MusicPlayerContext* context) {
 
 void musicPlayerTaskEntry(void* param) {
     auto* context = static_cast<MusicPlayerContext*>(param);
-
     while (!context->shutdown.load()) {
+        saveResumeState(context, nullptr, false);
         int32_t requestedIndex = -1;
         consumePendingStart(context, &requestedIndex);
         if (requestedIndex < 0) {
             vTaskDelay(pdMS_TO_TICKS(30));
             continue;
         }
-
         MusicTrack track;
         if (!getTrack(context, requestedIndex, &track)) {
             context->playbackState.store(MusicPlaybackState::Idle);
             setStatus(context, "Track is no longer available");
             continue;
         }
-
         context->stopRequested.store(false);
         context->pauseRequested.store(false);
         context->currentTrackIndex.store(requestedIndex);
@@ -383,28 +441,22 @@ void musicPlayerTaskEntry(void* param) {
         context->playbackState.store(MusicPlaybackState::Idle);
         if (finishedNormally) {
             context->currentTimeSeconds.store(track.durationSeconds);
-        } else if (context->stopRequested.load()) {
+        } else if (context->stopRequested.load() && !context->resumeEnabled.load()) {
             context->currentTimeSeconds.store(0);
         }
-
         if (finishedNormally && !context->stopRequested.load() && !context->shutdown.load()) {
             int32_t nextIndex = -1;
             {
                 std::lock_guard lock(context->tracksMutex);
-                if (static_cast<size_t>(requestedIndex + 1) < context->playbackQueue.size()) {
-                    nextIndex = requestedIndex + 1;
-                }
+                if (static_cast<size_t>(requestedIndex + 1) < context->playbackQueue.size()) nextIndex = requestedIndex + 1;
             }
-            if (nextIndex >= 0) {
-                musicPlayerRequestQueueStart(context, nextIndex);
-            } else {
-                setStatus(context, "Finished");
-            }
+            if (nextIndex >= 0) musicPlayerRequestQueueStart(context, nextIndex);
+            else setStatus(context, "Finished");
         } else if (context->stopRequested.load() && !context->shutdown.load()) {
             setStatus(context, "Stopped");
         }
     }
-
+    saveResumeState(context, nullptr, false);
     context->playbackState.store(MusicPlaybackState::Idle);
     context->task.store(nullptr);
     vTaskDelete(nullptr);
@@ -413,9 +465,7 @@ void musicPlayerTaskEntry(void* param) {
 bool musicPlayerStartTask(MusicPlayerContext* context) {
     TaskHandle_t task = nullptr;
     if (xTaskCreate(musicPlayerTaskEntry, PLAYBACK_TASK_NAME, PLAYBACK_TASK_STACK_BYTES, context, PLAYBACK_TASK_PRIORITY,
-                    &task) != pdPASS) {
-        return false;
-    }
+                    &task) != pdPASS) return false;
     context->task.store(task);
     return true;
 }
