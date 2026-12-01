@@ -242,7 +242,8 @@ public:
             if (record.id < oldestId) {
                 oldestId = record.id;
                 oldestSlot = index;
-                oldestPending = record.reserved[0] == 1;
+                oldestPending = record.reserved[0] == 1 ||
+                                (record.id == protectedId && std::strcmp(fileName, protectedFile) == 0);
             }
         });
         if (!readable || identityError) {
@@ -400,13 +401,17 @@ public:
     }
 
     /** Changes the state of one message, which keeps its direction. */
-    bool setState(const char* number, uint32_t id, uint8_t state) {
+    bool setState(const char* number, uint32_t id, uint8_t state, bool* missing = nullptr) {
+        if (missing != nullptr) *missing = false;
         if (!recoverJournal()) return false;
         char fileName[FILE_NAME_MAX];
         fileNameFor(number, fileName, sizeof(fileName));
         if (!canRememberRefresh(fileName)) return false;
         FILE* file = open(fileName, "r+b");
-        if (file == nullptr) return false;
+        if (file == nullptr) {
+            if (missing != nullptr && errno == ENOENT) *missing = true;
+            return false;
+        }
         size_t target = SIZE_MAX;
         bool sameDirection = false;
         const bool readable = forEachSlot(file, [&](size_t index, const Record& record, bool valid) {
@@ -417,7 +422,9 @@ public:
         });
         bool ok = readable && target != SIZE_MAX && sameDirection &&
                   transactionalWriteState(file, fileName, target, state);
-        ok = (std::fclose(file) == 0) && ok;
+        const bool closed = std::fclose(file) == 0;
+        if (missing != nullptr && readable && closed && target == SIZE_MAX) *missing = true;
+        ok = closed && ok;
         if (ok) refreshOrRemember(fileName);
         return ok;
     }
@@ -432,6 +439,76 @@ public:
             else ok = false;
         }
         return ok;
+    }
+
+    /** Caller holds the file lock while an outgoing record is in flight. */
+    void protectOutgoing(const char* number, uint32_t id) {
+        if (id == 0) {
+            protectedFile[0] = '\0';
+            protectedId = 0;
+            return;
+        }
+        fileNameFor(number, protectedFile, sizeof(protectedFile));
+        protectedId = id;
+    }
+
+    /**
+     * Clear markers for the same store and modem slot when that slot is empty
+     * or now has another PDU. Legacy identities have no store and are left alone.
+     */
+    bool reconcileSlot(const char* storage, unsigned slot, const uint8_t* identity,
+                       size_t identityLength, const std::atomic<bool>* stop = nullptr,
+                       bool* ambiguousLegacy = nullptr) {
+        if (ambiguousLegacy != nullptr) *ambiguousLegacy = false;
+        if (storage == nullptr || storage[0] == '\0' || storage[1] == '\0' || storage[2] != '\0' ||
+            slot == 0 || slot > 65535 || (identity == nullptr && identityLength != 0)) return false;
+        if (!recoverJournal()) return false;
+        for (size_t i = 0; i < MAX_CONVERSATIONS; ++i) {
+            if (stop != nullptr && stop->load()) return false;
+            Summary entry {};
+            lock();
+            entry = table[i];
+            unlock();
+            if (!entry.used || entry.pending == 0) continue;
+            FILE* file = open(entry.file, "rb");
+            if (file == nullptr) return false;
+            uint32_t stale[MAX_SLOTS_READ] {};
+            size_t staleCount = 0;
+            bool identityOk = true;
+            const bool readable = forEachSlot(file, [&](size_t index, const Record& record, bool valid) {
+                if (stop != nullptr && stop->load()) {
+                    identityOk = false;
+                    return;
+                }
+                if (!identityOk || !valid || a7682e_message_is_outgoing(record.state) || record.reserved[0] != 1) return;
+                IdentityRecord saved {};
+                if (!readIdentity(entry.file, index, saved)) {
+                    identityOk = false;
+                    return;
+                }
+                if (ambiguousLegacy != nullptr && identity != nullptr && saved.length >= 4 &&
+                    saved.data[2] == 0 && saved.data[3] == 0 &&
+                    (static_cast<unsigned>(saved.data[0]) | (static_cast<unsigned>(saved.data[1]) << 8)) == slot &&
+                    saved.length == identityLength &&
+                    std::memcmp(saved.data + 4, identity + 4, identityLength - 4) == 0) {
+                    *ambiguousLegacy = true;
+                }
+                if (saved.length < 4 || saved.data[0] != static_cast<uint8_t>(storage[0]) ||
+                    saved.data[1] != static_cast<uint8_t>(storage[1]) ||
+                    (static_cast<unsigned>(saved.data[2]) | (static_cast<unsigned>(saved.data[3]) << 8)) != slot) return;
+                if (identity == nullptr || saved.length != identityLength ||
+                    std::memcmp(saved.data, identity, identityLength) != 0) {
+                    stale[staleCount++] = record.id;
+                }
+            });
+            const bool closed = std::fclose(file) == 0;
+            if (!readable || !closed || !identityOk) return false;
+            for (size_t j = 0; j < staleCount; ++j) {
+                if (stop != nullptr && stop->load()) return false;
+                if (!finishIncoming(entry.number, stale[j])) return false;
+            }
+        }
+        return true;
     }
 
     /** Restores an interrupted incoming append before indexing or writing history. */
@@ -559,6 +636,8 @@ private:
     char pendingRefresh[MAX_CONVERSATIONS][FILE_NAME_MAX] {};
     uint32_t nextId = 1;
     uint32_t nextIdentity = 1;
+    char protectedFile[FILE_NAME_MAX] {};
+    uint32_t protectedId = 0;
     std::atomic<uint32_t> revisionCounter { 0 };
 
     void lock() { if (locks.lock != nullptr) locks.lock(locks.context); }
@@ -569,7 +648,8 @@ private:
         bool available = false;
         lock();
         for (const auto& entry : table) {
-            if (!entry.used || entry.pending == 0 || std::strcmp(entry.file, fileName) == 0) {
+            if (!entry.used || std::strcmp(entry.file, fileName) == 0 ||
+                (entry.pending == 0 && std::strcmp(entry.file, protectedFile) != 0)) {
                 available = true;
                 break;
             }
@@ -583,18 +663,22 @@ private:
         return length > 0 && static_cast<size_t>(length) < capacity;
     }
 
-    bool sameIdentity(const char* fileName, size_t slot, const uint8_t* identity, size_t length, bool& same) {
+    bool readIdentity(const char* fileName, size_t slot, IdentityRecord& record) {
         char name[FILE_NAME_MAX + 4];
         if (!identityName(fileName, name, sizeof(name))) return false;
         FILE* file = open(name, "rb");
         if (file == nullptr) return false;
-        IdentityRecord record {};
         const bool ok = std::fseek(file, static_cast<long>(slot * sizeof(record)), SEEK_SET) == 0 &&
                         std::fread(&record, sizeof(record), 1, file) == 1 &&
                         record.magic == JOURNAL_MAGIC && record.length <= IDENTITY_MAX &&
                         record.checksum == hashBytes(2166136261U, record.data, record.length);
         const bool closed = std::fclose(file) == 0;
-        if (!ok || !closed) return false;
+        return ok && closed;
+    }
+
+    bool sameIdentity(const char* fileName, size_t slot, const uint8_t* identity, size_t length, bool& same) {
+        IdentityRecord record {};
+        if (!readIdentity(fileName, slot, record)) return false;
         same = record.length == length && std::memcmp(record.data, identity, length) == 0;
         return true;
     }
@@ -831,7 +915,8 @@ private:
                 continue;
             }
             if (std::strcmp(table[i].file, fileName) == 0) position = i;
-            if (table[i].pending == 0 && (oldest == SIZE_MAX || table[i].lastId < table[oldest].lastId)) oldest = i;
+            if (table[i].pending == 0 && std::strcmp(table[i].file, protectedFile) != 0 &&
+                (oldest == SIZE_MAX || table[i].lastId < table[oldest].lastId)) oldest = i;
         }
         if (summary.count == 0) {
             if (position != SIZE_MAX) table[position] = Summary {};

@@ -26,7 +26,9 @@ it):
   then deletes that slot with `AT+CMGD`. Initialization does not select SIM
   storage. Scanning is limited to eight slots or 1.5 seconds per poll, apart
   from an individual command's timeout; the next poll resumes at the next
-  slot. Failed deletions do not prevent later slots from being scanned;
+  slot. Failed deletions do not prevent later slots from being scanned.
+  Existing messages in the preferred store are also imported and deleted
+  automatically, including before the app is opened;
 - posts a notification for each new message, whose action starts the SMS app
   on that conversation. Notifications are dismissed when the module stops.
 
@@ -49,12 +51,18 @@ Received sender IDs containing characters other than ASCII letters, digits and
 Unsupported or malformed PDUs are also left in modem storage. A failed
 deletion is retried using the stored exact identity. Once deletion is
 acknowledged, that identity is retired so a later identical message can be
-saved. If deletion succeeded but its acknowledgement was lost or the device
+saved. A confirmed empty slot or a different PDU in the same named storage
+also retires its old pending marker. Read errors leave markers unchanged.
+Markers created by older versions do not include the storage name and cannot
+be safely reconciled; an exact match is left on the modem. Storage identity
+uses the modem's storage name and does not distinguish replacement SIM cards.
+If deletion succeeded but its acknowledgement was lost or the device
 restarted before retirement, an identical replacement in the same slot is
 indistinguishable from the original and is treated as a duplicate. Pending
 deletions are not evicted to make room for new conversations. A conversation
 whose oldest ring slot is still awaiting deletion can temporarily reject new
 messages until that deletion is resolved.
+An active outgoing record is protected from retention until its result is saved.
 
 The API (`a7682e/sms.h`) exports the conversations from memory (safe on the UI
 thread) and reads a conversation or marks it read with file I/O (don't call

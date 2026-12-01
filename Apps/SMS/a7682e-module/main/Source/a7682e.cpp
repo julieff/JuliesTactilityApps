@@ -204,6 +204,8 @@ error_t readResponse(Device* uart, char* response, size_t responseCapacity,
 error_t sendCommand(Device* uart, const char* command, char* response,
                     size_t responseCapacity, TickType_t timeout, bool settle = false,
                     bool allowLongLines = false) {
+    if (response == nullptr || responseCapacity < 8) return ERROR_INVALID_ARGUMENT;
+    response[0] = '\0';
     error_t error = uart_controller_flush_input(uart);
     if (error != ERROR_NONE) return error;
     const size_t commandLength = strlen(command);
@@ -448,6 +450,7 @@ void onNotificationAction(uint32_t, void* data) {
 void postNotification(const char* number, const char* text) {
     NotificationContext context = notification_context_for_app(APP_ID, text);
     notification_context_set_title(&context, number);
+    const NotificationTarget previousTarget = notificationTargets[nextNotificationSlot];
     const uint32_t identity = history.identityOf(number);
     if (identity != 0) {
         do { ++nextNotificationToken; } while (nextNotificationToken == 0);
@@ -464,6 +467,7 @@ void postNotification(const char* number, const char* text) {
         notificationIds[nextNotificationSlot] = id;
         nextNotificationSlot = (nextNotificationSlot + 1) % NOTIFICATION_ID_MEMORY;
     } else {
+        notificationTargets[nextNotificationSlot] = previousTarget;
         notification_context_destroy(&context);
         if (error != ERROR_NOT_ALLOWED) {
             LOG_W(TAG, "Could not send a notification: %s", error_to_string(error));
@@ -587,8 +591,9 @@ void pollInbox(ModemState* modem) {
         modem->storageFailed.store(false);
     }
     error_t error = sendCommand(modem->uart, "AT+CPMS?", inboxBuffer, sizeof(inboxBuffer), pdMS_TO_TICKS(5000));
+    char storage[3] {};
     unsigned capacity = 0;
-    if (error != ERROR_NONE || !a7682e_inbox::parseStorageCapacity(inboxBuffer, capacity)) {
+    if (error != ERROR_NONE || !a7682e_inbox::parseStorageCapacity(inboxBuffer, storage, capacity)) {
         LOG_W(TAG, "Could not query modem message storage: %s", error_to_string(error));
         return;
     }
@@ -609,19 +614,47 @@ void pollInbox(ModemState* modem) {
                             false, true);
         if (error == ERROR_NONE) {
             a7682e_inbox::IncomingSms sms {};
-            const auto result = a7682e_inbox::parseRead(inboxBuffer, static_cast<int>(slot), sms);
-            if (result == a7682e_inbox::ReadResult::Received && !modem->stopRequested.load()) {
-                bool removed = false;
-                storeIncoming(modem, sms, removed);
+            const auto result = a7682e_inbox::parseRead(inboxBuffer, static_cast<int>(slot), storage, sms);
+            if (result != a7682e_inbox::ReadResult::Invalid && !modem->stopRequested.load()) {
+                lockMutex(modem->fileMutex);
+                bool ambiguousLegacy = false;
+                const bool reconciled = history.reconcileSlot(storage, slot, sms.identity, sms.identityLength,
+                                                               &modem->stopRequested, &ambiguousLegacy);
+                unlockMutex(modem->fileMutex);
+                if (!reconciled) {
+                    if (!modem->stopRequested.load()) {
+                        modem->storageFailed.store(true);
+                        LOG_E(TAG, "Could not reconcile modem slot %u", slot);
+                    }
+                    break;
+                }
+                if (ambiguousLegacy) {
+                    LOG_W(TAG, "Cannot identify storage of an older pending message in slot %u", slot);
+                } else if (result == a7682e_inbox::ReadResult::Received) {
+                    bool removed = false;
+                    storeIncoming(modem, sms, removed);
+                } else if (result == a7682e_inbox::ReadResult::Unsupported) {
+                    LOG_W(TAG, "Unsupported PDU in modem slot %u; leaving it in storage", slot);
+                }
             } else if (result == a7682e_inbox::ReadResult::Invalid) {
                 LOG_W(TAG, "Invalid PDU in modem slot %u; leaving it in storage", slot);
             }
-        } else if (!modem->stopRequested.load() &&
-                   !(error == ERROR_RESOURCE &&
-                     (strstr(inboxBuffer, "+CMS ERROR: 321") != nullptr ||
-                      strstr(inboxBuffer, "+CMS ERROR: Invalid memory index") != nullptr))) {
-            LOG_W(TAG, "Could not read modem slot %u: %s (%s)", slot, error_to_string(error), inboxBuffer);
-            break;
+        } else if (!modem->stopRequested.load()) {
+            if (error == ERROR_RESOURCE && a7682e_inbox::isEmptySlotResponse(inboxBuffer)) {
+                lockMutex(modem->fileMutex);
+                const bool reconciled = history.reconcileSlot(storage, slot, nullptr, 0, &modem->stopRequested);
+                unlockMutex(modem->fileMutex);
+                if (!reconciled) {
+                    if (!modem->stopRequested.load()) {
+                        modem->storageFailed.store(true);
+                        LOG_E(TAG, "Could not reconcile empty modem slot %u", slot);
+                    }
+                    break;
+                }
+            } else {
+                LOG_W(TAG, "Could not read modem slot %u: %s", slot, error_to_string(error));
+                break;
+            }
         }
         if (pendingFinish.active || nextInboxSlot == 1 || xTaskGetTickCount() - started >= INBOX_BATCH_TIME) break;
     }
@@ -639,6 +672,7 @@ void sendWorker(void* argument) {
     uint32_t pendingId = 0;
     bool waitingToRetry = false;
     bool resultPending = false;
+    uint32_t replacementId = 0;
     uint8_t resultState = A7682E_MESSAGE_SENT;
     TickType_t retryAt = 0;
     TickType_t lastPoll = xTaskGetTickCount() - POLL_INTERVAL;
@@ -679,6 +713,7 @@ void sendWorker(void* argument) {
             pendingId = 0;
             waitingToRetry = false;
             resultPending = false;
+            replacementId = 0;
             modem->inFlight.store(1);
         }
 
@@ -693,6 +728,7 @@ void sendWorker(void* argument) {
                 pendingSaved = history.append(sms.number, sms.body, A7682E_MESSAGE_SENDING, 0, false,
                                               &pendingId, nullptr);
             }
+            if (pendingId != 0) history.protectOutgoing(sms.number, pendingId);
             unlockMutex(modem->fileMutex);
             modem->storageFailed.store(!pendingSaved);
         }
@@ -715,7 +751,25 @@ void sendWorker(void* argument) {
 
         if (resultPending) {
             lockMutex(modem->fileMutex);
-            const bool saved = history.setState(sms.number, pendingId, resultState);
+            bool missing = false;
+            bool saved = false;
+            if (replacementId != 0) {
+                bool found = false;
+                const bool checked = history.hasMessage(sms.number, replacementId, found);
+                if (checked && found) saved = true;
+                else if (checked) {
+                    replacementId = 0;
+                    missing = true;
+                }
+            } else {
+                saved = history.setState(sms.number, pendingId, resultState, &missing);
+            }
+            if (!saved && missing) {
+                saved = history.append(sms.number, sms.body, resultState, 0, false,
+                                       &replacementId, nullptr);
+                if (replacementId != 0) history.protectOutgoing(sms.number, replacementId);
+            }
+            if (saved) history.protectOutgoing(sms.number, 0);
             unlockMutex(modem->fileMutex);
             modem->storageFailed.store(!saved);
             if (!saved) {
@@ -866,6 +920,7 @@ error_t startModem(Device* device) {
         return ERROR_OUT_OF_MEMORY;
     }
     history.setLocks({ state.tableMutex, lockMutex, unlockMutex });
+    history.protectOutgoing("", 0);
     state.historyReady.store(false);
     state.storageFailed.store(false);
     state.outstanding.store(0);

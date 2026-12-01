@@ -16,6 +16,8 @@ The modem module does the work, so it also runs while the app is closed:
   slots in the modem's preferred read/delete storage, saves each message,
   and only then deletes it there. A
   notification with the sender and text is posted for every new message.
+  This includes messages already in that store before installation, even if
+  the app has never been opened.
   Tapping it starts the app on that conversation (when the app is already
   open, nothing happens). Messages that could not be saved stay in that storage and
   are retried.
@@ -44,6 +46,9 @@ Limitations:
 - If a deletion acknowledgement is lost or the device restarts before it is
   recorded, a byte-identical new message in the same slot can be mistaken for
   the old one.
+- Pending markers from older versions lack a storage name and cannot be
+  automatically reconciled. A matching message remains in modem storage.
+  Named storage identity does not distinguish replacement SIM cards.
 - Received messages are only seen while the modem is running and powered, and
   may take multiple polls to appear, depending on the storage size and slot.
 - Storage can be unavailable shortly after boot. The status line then says so,

@@ -145,18 +145,20 @@ inline bool decodePdu(const uint8_t* pdu, size_t size, IncomingSms& sms) {
 
 } // namespace detail
 
-enum class ReadResult { Received, Other, Invalid };
+enum class ReadResult { Received, Other, Unsupported, Invalid };
 
 // AT+CMGR is issued for one known slot in PDU mode; the PDU line is hexadecimal,
 // so message text cannot impersonate a modem header or terminal result.
-inline ReadResult parseRead(const char* response, int index, IncomingSms& sms) {
+inline ReadResult parseRead(const char* response, int index, const char* storage, IncomingSms& sms) {
+    if (storage == nullptr || storage[0] == '\0' || storage[1] == '\0' || storage[2] != '\0' ||
+        index < 1 || index > 65535) return ReadResult::Invalid;
     while (*response == '\r' || *response == '\n') ++response;
     if (std::strncmp(response, "+CMGR:", 6) != 0) return ReadResult::Invalid;
     const char* p = response + 6;
     char* end = nullptr;
     const long status = std::strtol(p, &end, 10);
     if (end == p || *end != ',') return ReadResult::Invalid;
-    if (status != 0 && status != 1) return ReadResult::Other;
+    if (status < 0 || status > 3) return ReadResult::Invalid;
     const char* lineEnd = std::strchr(end, '\n');
     if (lineEnd == nullptr) return ReadResult::Invalid;
     const char* lastComma = end;
@@ -185,18 +187,25 @@ inline ReadResult parseRead(const char* response, int index, IncomingSms& sms) {
     sms = IncomingSms {};
     sms.index = index;
     sms.fingerprint = hash;
-    const uint32_t slot = static_cast<uint32_t>(index);
-    for (size_t i = 0; i < 4; ++i) sms.identity[i] = static_cast<uint8_t>(slot >> (i * 8));
+    sms.identity[0] = static_cast<uint8_t>(storage[0]);
+    sms.identity[1] = static_cast<uint8_t>(storage[1]);
+    sms.identity[2] = static_cast<uint8_t>(index);
+    sms.identity[3] = static_cast<uint8_t>(index >> 8);
     std::memcpy(sms.identity + 4, pdu, count);
     sms.identityLength = count + 4;
-    return detail::decodePdu(pdu, count, sms) ? ReadResult::Received : ReadResult::Invalid;
+    if (status != 0 && status != 1) return ReadResult::Other;
+    return detail::decodePdu(pdu, count, sms) ? ReadResult::Received : ReadResult::Unsupported;
 }
 
-inline bool parseStorageCapacity(const char* response, unsigned& capacity) {
+inline bool parseStorageCapacity(const char* response, char (&storage)[3], unsigned& capacity) {
     const char* p = std::strstr(response, "+CPMS:");
     if (p == nullptr) return false;
     p = std::strchr(p, '"');
-    if (p == nullptr || (p = std::strchr(p + 1, '"')) == nullptr) return false;
+    if (p == nullptr || p[1] < 'A' || p[1] > 'Z' || p[2] < 'A' || p[2] > 'Z' || p[3] != '"') return false;
+    storage[0] = p[1];
+    storage[1] = p[2];
+    storage[2] = '\0';
+    p += 3;
     if (*++p != ',') return false;
     char* end = nullptr;
     if (p[1] < '0' || p[1] > '9') return false;
@@ -208,6 +217,20 @@ inline bool parseStorageCapacity(const char* response, unsigned& capacity) {
     if (*end != ',' || total > 65535 || used > total) return false;
     capacity = static_cast<unsigned>(total);
     return true;
+}
+
+inline bool isEmptySlotResponse(const char* response) {
+    while (*response == '\r' || *response == '\n') ++response;
+    const char* numeric = "+CMS ERROR: 321";
+    const char* text = "+CMS ERROR: Invalid memory index";
+    const size_t numericLength = std::strlen(numeric);
+    const size_t textLength = std::strlen(text);
+    const char* end = nullptr;
+    if (std::strncmp(response, numeric, numericLength) == 0) end = response + numericLength;
+    else if (std::strncmp(response, text, textLength) == 0) end = response + textLength;
+    if (end == nullptr || (*end != '\r' && *end != '\n')) return false;
+    while (*end == '\r' || *end == '\n') ++end;
+    return *end == '\0';
 }
 
 } // namespace a7682e_inbox
