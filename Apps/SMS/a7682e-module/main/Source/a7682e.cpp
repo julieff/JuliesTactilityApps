@@ -1,0 +1,1065 @@
+#include <a7682e/sms.h>
+
+#include "History.h"
+#include "Inbox.h"
+
+#include <app/manager.h>
+#include <app/paths.h>
+#include <app/start.h>
+#include <notification/notification.h>
+
+#include <tactility/device.h>
+#include <tactility/driver.h>
+#include <tactility/drivers/esp32_uart.h>
+#include <tactility/drivers/gpio_controller.h>
+#include <tactility/drivers/uart_controller.h>
+#include <tactility/error.h>
+#include <tactility/filesystem/directory.h>
+#include <tactility/log.h>
+#include <tactility/module.h>
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+
+#include <sdkconfig.h>
+
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+
+constexpr const char* TAG = "A7682E";
+constexpr const char* APP_ID = "julieff.sms";
+constexpr uint32_t UART_BAUD_RATE = 115200;
+constexpr gpio_pin_t MODEM_POWER_PIN = 0; // XL9555 P00
+constexpr gpio_pin_t MODEM_PWRKEY_PIN = 8; // XL9555 P10
+constexpr gpio_pin_t MODEM_TX_PIN = 10; // ESP32 TX -> modem RXD (7682_RXD)
+constexpr gpio_pin_t MODEM_RX_PIN = 11; // ESP32 RX <- modem TXD (7682_TXD)
+constexpr TickType_t UART_READ_SLICE = pdMS_TO_TICKS(100);
+constexpr TickType_t SEND_RETRY_DELAY = pdMS_TO_TICKS(30000);
+// How often the modem is asked for its signal and for new messages while it has nothing else to do
+constexpr TickType_t POLL_INTERVAL = pdMS_TO_TICKS(10000);
+// A listing is complete when the modem has been silent this long after its last "OK"
+constexpr TickType_t LISTING_SETTLE = pdMS_TO_TICKS(300);
+constexpr size_t LISTING_BUFFER_SIZE = 2560;
+constexpr unsigned MAX_INBOX_ROUNDS = 5;
+constexpr size_t MAX_DIRECTORY_ENTRIES = 64;
+constexpr size_t NOTIFICATION_ID_MEMORY = NOTIFICATION_HISTORY_CAPACITY;
+
+struct QueuedSms {
+    char number[A7682E_PHONE_NUMBER_MAX + 1];
+    char body[A7682E_MESSAGE_MAX + 1];
+};
+
+struct ModemState {
+    Device* uart = nullptr;
+    Device* expander = nullptr;
+    GpioDescriptor* powerPin = nullptr;
+    GpioDescriptor* pwrkeyPin = nullptr;
+    QueueHandle_t sendQueue = nullptr;
+    SemaphoreHandle_t workerStopped = nullptr;
+    SemaphoreHandle_t tableMutex = nullptr;
+    SemaphoreHandle_t fileMutex = nullptr;
+    TaskHandle_t worker = nullptr;
+    std::atomic<bool> stopRequested { false };
+    std::atomic<bool> initialized { false };
+    std::atomic<bool> historyReady { false };
+    std::atomic<bool> storageFailed { false };
+    std::atomic<uint32_t> openRequest { 0 };
+    std::atomic<error_t> lastSendError { ERROR_NONE };
+    std::atomic<uint32_t> sentMessages { 0 };
+    std::atomic<uint8_t> inFlight { 0 };
+    std::atomic<A7682eSignal> signal { A7682E_SIGNAL_UNAVAILABLE };
+};
+
+ModemState state;
+a7682e_history::History history;
+char listingBuffer[LISTING_BUFFER_SIZE];
+uint32_t notificationIds[NOTIFICATION_ID_MEMORY] {};
+size_t nextNotificationSlot = 0;
+Device uartDevice {};
+Device modemDevice {};
+Device* gpioController = nullptr;
+Device* rootDevice = nullptr;
+Esp32UartConfig uartConfig {};
+const char* modemCompatible[] = { "tactility,a7682e", nullptr };
+
+// CONFIG_TT_DEVICE_NAME_SIMPLE reflects the app's build config, not the running
+// firmware, so detect the board by its devicetree instead.
+bool isTDeckMaxFirmware() {
+    Device* expander = nullptr;
+    if (device_get_first_by_compatible("xlsemi,xl9555", &expander) != ERROR_NONE) {
+        return false;
+    }
+    device_put(expander);
+    return true;
+}
+
+// With @a settle the answer is a listing: it ends when the modem has been silent for a moment after
+// an "OK" line (a message in it may say "OK" itself), and too long lines or too much output are cut
+// off instead of being an error. ERROR_OUT_OF_RANGE then means that the output was cut off.
+error_t readResponse(Device* uart, char* response, size_t responseCapacity,
+                     bool waitForPrompt, TickType_t timeout, bool settle = false) {
+    if (response == nullptr || responseCapacity < 8) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+
+    response[0] = '\0';
+    char line[96] {};
+    size_t responseLength = 0;
+    size_t lineLength = 0;
+    bool lineTooLong = false;
+    bool okSeen = false;
+    bool errorSeen = false;
+    bool overflowed = false;
+    TickType_t lastByteTick = xTaskGetTickCount();
+    const TickType_t deadline = xTaskGetTickCount() + timeout;
+
+    while (!state.stopRequested.load()) {
+        const TickType_t remaining = deadline - xTaskGetTickCount();
+        if (static_cast<int32_t>(remaining) <= 0) {
+            return ERROR_TIMEOUT;
+        }
+
+        uint8_t byte = 0;
+        const TickType_t slice = remaining < UART_READ_SLICE ? remaining : UART_READ_SLICE;
+        const error_t readError = uart_controller_read_byte(uart, &byte, slice);
+        if (readError == ERROR_TIMEOUT) {
+            if (settle && xTaskGetTickCount() - lastByteTick >= LISTING_SETTLE) {
+                if (overflowed) return ERROR_OUT_OF_RANGE;
+                if (okSeen) return ERROR_NONE;
+                if (errorSeen) return ERROR_RESOURCE;
+            }
+            continue;
+        }
+        if (readError != ERROR_NONE) {
+            return readError;
+        }
+        lastByteTick = xTaskGetTickCount();
+
+        if (waitForPrompt && byte == '>') {
+            return ERROR_NONE;
+        }
+
+        if (responseLength + 1 >= responseCapacity) {
+            if (!settle) return ERROR_OUT_OF_RANGE;
+            overflowed = true;
+        } else {
+            response[responseLength++] = static_cast<char>(byte);
+            response[responseLength] = '\0';
+        }
+
+        if (byte == '\r' || byte == '\n') {
+            line[lineLength] = '\0';
+            if (!lineTooLong) {
+                if (strcmp(line, "OK") == 0) {
+                    if (!settle) return ERROR_NONE;
+                    okSeen = true;
+                } else if (strcmp(line, "ERROR") == 0 || strncmp(line, "+CME ERROR:", 11) == 0 ||
+                           strncmp(line, "+CMS ERROR:", 11) == 0) {
+                    if (!settle) return ERROR_RESOURCE;
+                    errorSeen = true;
+                }
+            }
+            lineLength = 0;
+            lineTooLong = false;
+        } else {
+            // More output after an "OK" line means that it was part of a message
+            okSeen = false;
+            errorSeen = false;
+            if (lineLength + 1 < sizeof(line)) {
+                line[lineLength++] = static_cast<char>(byte);
+            } else if (settle) {
+                lineTooLong = true;
+            } else {
+                return ERROR_OUT_OF_RANGE;
+            }
+        }
+    }
+    return ERROR_INVALID_STATE;
+}
+
+error_t sendCommand(Device* uart, const char* command, char* response,
+                    size_t responseCapacity, TickType_t timeout, bool settle = false) {
+    error_t error = uart_controller_flush_input(uart);
+    if (error != ERROR_NONE) return error;
+    const size_t commandLength = strlen(command);
+    error = uart_controller_write_bytes(uart, reinterpret_cast<const uint8_t*>(command),
+                                        commandLength, pdMS_TO_TICKS(1000));
+    if (error != ERROR_NONE) return error;
+    error = uart_controller_write_bytes(uart, reinterpret_cast<const uint8_t*>("\r\n"), 2,
+                                        pdMS_TO_TICKS(1000));
+    if (error != ERROR_NONE) return error;
+    return readResponse(uart, response, responseCapacity, false, timeout, settle);
+}
+
+error_t initializeModem(Device* uart) {
+    char response[256] {};
+    const char* const commands[] = {
+        "AT",
+        "ATE0",
+        "AT+CPIN?",
+        "AT+CSQ",
+        "AT+CREG?",
+        "AT+CMGF=1",
+        "AT+CNMI=2,1,0,0,0",
+    };
+
+    bool responsive = false;
+    for (unsigned attempt = 0; attempt < 10 && !state.stopRequested.load(); ++attempt) {
+        if (sendCommand(uart, "AT", response, sizeof(response), pdMS_TO_TICKS(2000)) == ERROR_NONE) {
+            responsive = true;
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    if (!responsive) {
+        LOG_E(TAG, "Modem did not answer AT");
+        return ERROR_TIMEOUT;
+    }
+
+    for (size_t i = 1; i < sizeof(commands) / sizeof(commands[0]); ++i) {
+        const bool simQuery = strcmp(commands[i], "AT+CPIN?") == 0;
+        const bool statusQuery = simQuery || strcmp(commands[i], "AT+CSQ") == 0 ||
+                                 strcmp(commands[i], "AT+CREG?") == 0;
+        // The SIM can take a few seconds to become ready after power-up
+        const unsigned attempts = simQuery ? 5 : 1;
+        error_t error = ERROR_NONE;
+        for (unsigned attempt = 0; attempt < attempts && !state.stopRequested.load(); ++attempt) {
+            error = sendCommand(uart, commands[i], response, sizeof(response), pdMS_TO_TICKS(5000));
+            if (error == ERROR_NONE && (!simQuery || strstr(response, "+CPIN: READY") != nullptr)) {
+                break;
+            }
+            if (attempt + 1 < attempts) vTaskDelay(pdMS_TO_TICKS(2000));
+        }
+        if (error != ERROR_NONE || (simQuery && strstr(response, "+CPIN: READY") == nullptr)) {
+            LOG_W(TAG, "%s did not succeed (%s), modem replied: %s", commands[i],
+                  error_to_string(error), response);
+            // Status queries only report SIM/network state; sending is retried later
+            if (statusQuery) continue;
+            return error != ERROR_NONE ? error : ERROR_INVALID_STATE;
+        }
+    }
+    return ERROR_NONE;
+}
+
+bool validNumber(const char* number) {
+    if (number == nullptr || number[0] == '\0') {
+        return false;
+    }
+    size_t length = 0;
+    bool hasDigit = false;
+    for (; number[length] != '\0'; ++length) {
+        if (length >= A7682E_PHONE_NUMBER_MAX) {
+            return false;
+        }
+        if (number[length] == '+' && length == 0) {
+            continue;
+        }
+        if (number[length] < '0' || number[length] > '9') {
+            return false;
+        }
+        hasDigit = true;
+    }
+    return hasDigit;
+}
+
+bool isSingleSeptetAscii(unsigned char character) {
+    if ((character >= 'A' && character <= 'Z') ||
+        (character >= 'a' && character <= 'z') ||
+        (character >= '0' && character <= '9')) {
+        return true;
+    }
+    switch (character) {
+        case '@':
+        case '$':
+        case '!':
+        case '"':
+        case '#':
+        case '%':
+        case '&':
+        case '\'':
+        case '(':
+        case ')':
+        case '*':
+        case '+':
+        case ',':
+        case '-':
+        case '.':
+        case '/':
+        case ':':
+        case ';':
+        case '<':
+        case '=':
+        case '>':
+        case '?':
+        case '_':
+        case ' ':
+            return true;
+        default:
+            return false;
+    }
+}
+
+error_t sendSmsNow(Device* uart, const QueuedSms& sms) {
+    char command[A7682E_PHONE_NUMBER_MAX + 16] {};
+    char response[256] {};
+    const int written = snprintf(command, sizeof(command), "AT+CMGS=\"%s\"", sms.number);
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(command)) {
+        return ERROR_OUT_OF_RANGE;
+    }
+
+    error_t error = uart_controller_flush_input(uart);
+    if (error == ERROR_NONE) {
+        error = uart_controller_write_bytes(uart, reinterpret_cast<const uint8_t*>(command),
+                                            static_cast<size_t>(written), pdMS_TO_TICKS(1000));
+    }
+    if (error == ERROR_NONE) {
+        error = uart_controller_write_bytes(uart, reinterpret_cast<const uint8_t*>("\r\n"), 2,
+                                            pdMS_TO_TICKS(1000));
+    }
+    if (error == ERROR_NONE) {
+        error = readResponse(uart, response, sizeof(response), true, pdMS_TO_TICKS(10000));
+    }
+    if (error != ERROR_NONE) {
+        return error;
+    }
+
+    error = uart_controller_write_bytes(uart, reinterpret_cast<const uint8_t*>(sms.body),
+                                        strlen(sms.body), pdMS_TO_TICKS(1000));
+    if (error != ERROR_NONE) return error;
+    const uint8_t endOfMessage = 0x1a;
+    error = uart_controller_write_byte(uart, endOfMessage, pdMS_TO_TICKS(1000));
+    if (error != ERROR_NONE) return error;
+    return readResponse(uart, response, sizeof(response), false, pdMS_TO_TICKS(120000));
+}
+
+void lockMutex(void* mutex) {
+    xSemaphoreTake(static_cast<SemaphoreHandle_t>(mutex), portMAX_DELAY);
+}
+
+void unlockMutex(void* mutex) {
+    xSemaphoreGive(static_cast<SemaphoreHandle_t>(mutex));
+}
+
+struct DirectoryNames {
+    char names[MAX_DIRECTORY_ENTRIES][a7682e_history::FILE_NAME_MAX];
+    size_t count;
+};
+
+DirectoryNames directoryNames;
+
+void collectName(const DirectoryEntry* entry, void* context) {
+    auto* names = static_cast<DirectoryNames*>(context);
+    if (entry->is_directory || names->count >= MAX_DIRECTORY_ENTRIES ||
+        !a7682e_history::isConversationFileName(entry->name)) {
+        return;
+    }
+    snprintf(names->names[names->count++], sizeof(names->names[0]), "%s", entry->name);
+}
+
+// Reads the saved conversations. The storage can be unavailable at first, so the worker tries again later.
+bool initHistory(ModemState* modem) {
+    char directory[a7682e_history::PATH_MAX_LENGTH];
+    if (app_paths_get_user_data_directory(APP_ID, directory, sizeof(directory)) != ERROR_NONE) {
+        return false;
+    }
+    const size_t length = strlen(directory);
+    if (snprintf(directory + length, sizeof(directory) - length, "/conversations") >=
+        static_cast<int>(sizeof(directory) - length)) {
+        return false;
+    }
+    const error_t makeError = directory_make(directory, true);
+    if (makeError != ERROR_NONE && makeError != ERROR_ALREADY_EXISTS) {
+        return false;
+    }
+
+    lockMutex(modem->fileMutex);
+    history.configure(directory);
+    directoryNames.count = 0;
+    const error_t listError = directory_list(directory, &directoryNames, collectName);
+    if (listError == ERROR_NONE) {
+        for (size_t i = 0; i < directoryNames.count; ++i) {
+            // Messages that were still being sent when the module stopped are not going to be sent
+            if (!history.indexFile(directoryNames.names[i], true)) {
+                LOG_W(TAG, "Could not read conversation %s", directoryNames.names[i]);
+            }
+        }
+    }
+    unlockMutex(modem->fileMutex);
+    if (listError != ERROR_NONE) {
+        return false;
+    }
+    modem->historyReady.store(true);
+    LOG_I(TAG, "Conversation storage ready (%u files)", static_cast<unsigned>(directoryNames.count));
+    return true;
+}
+
+// The notification system calls this on the UI task, so it only wakes the worker
+void onNotificationAction(uint32_t, void* data) {
+    state.openRequest.store(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(data)));
+    TaskHandle_t worker = state.worker;
+    if (worker != nullptr) {
+        xTaskNotifyGive(worker);
+    }
+}
+
+void postNotification(const char* number, const char* text) {
+    NotificationContext context = notification_context_for_app(APP_ID, text);
+    notification_context_set_title(&context, number);
+    const size_t position = history.positionOf(number);
+    if (position != SIZE_MAX) {
+        notification_context_set_action(&context, onNotificationAction,
+                                        reinterpret_cast<void*>(position + 1));
+    }
+    uint32_t id = 0;
+    const error_t error = notification_send(&context, &id);
+    if (error == ERROR_NONE) {
+        notificationIds[nextNotificationSlot] = id;
+        nextNotificationSlot = (nextNotificationSlot + 1) % NOTIFICATION_ID_MEMORY;
+    } else {
+        notification_context_destroy(&context);
+        if (error != ERROR_NOT_ALLOWED) {
+            LOG_W(TAG, "Could not send a notification: %s", error_to_string(error));
+        }
+    }
+}
+
+void dismissNotifications() {
+    for (auto& id : notificationIds) {
+        if (id != 0) {
+            notification_dismiss(id);
+            id = 0;
+        }
+    }
+}
+
+// Starts the app on the conversation of a tapped notification. A running app is already showing its conversations.
+void handleOpenRequest() {
+    const uint32_t request = state.openRequest.exchange(0);
+    if (request == 0) return;
+    char number[A7682E_PHONE_NUMBER_MAX + 1];
+    if (!history.numberAt(request - 1, number, sizeof(number)) || app_manager_is_running(APP_ID)) {
+        return;
+    }
+    char argument[A7682E_PHONE_NUMBER_MAX + 8];
+    snprintf(argument, sizeof(argument), "open:%s", number);
+    AppStartContext context;
+    error_t error = app_start_context_from_id(APP_ID, &context);
+    if (error == ERROR_NONE) {
+        const char* arguments[] = { argument };
+        app_start_context_set_arguments_ext(&context, 1, arguments);
+        AppInstanceId instance = 0;
+        error = app_start_with_context(&context, &instance);
+    }
+    if (error != ERROR_NONE) {
+        LOG_W(TAG, "Could not start the SMS app: %s", error_to_string(error));
+    }
+}
+
+void pollSignal(ModemState* modem) {
+    char response[256] {};
+    const error_t error = sendCommand(modem->uart, "AT+CSQ", response,
+                                      sizeof(response), pdMS_TO_TICKS(5000));
+    const A7682eSignal signal = error == ERROR_NONE ?
+                                a7682e_signal_from_response(response) :
+                                A7682E_SIGNAL_UNAVAILABLE;
+    modem->signal.store(signal);
+    if (signal == A7682E_SIGNAL_UNAVAILABLE && !modem->stopRequested.load()) {
+        LOG_W(TAG, "Signal query unavailable (%s): %s", error_to_string(error), response);
+    }
+}
+
+// Saves a received message and only then deletes it from the SIM, so that it can't get lost
+bool storeIncoming(ModemState* modem, const a7682e_inbox::IncomingSms& sms) {
+    uint32_t id = 0;
+    bool duplicate = false;
+    lockMutex(modem->fileMutex);
+    const bool stored = history.append(sms.number, sms.text, A7682E_MESSAGE_UNREAD, sms.fingerprint,
+                                       true, &id, &duplicate);
+    unlockMutex(modem->fileMutex);
+    modem->storageFailed.store(!stored);
+    if (!stored) {
+        LOG_E(TAG, "Could not save a received message; it stays on the SIM");
+        return false;
+    }
+
+    char command[24];
+    char response[64];
+    snprintf(command, sizeof(command), "AT+CMGD=%d", sms.index);
+    const error_t error = sendCommand(modem->uart, command, response, sizeof(response),
+                                      pdMS_TO_TICKS(5000));
+    if (error != ERROR_NONE) {
+        LOG_W(TAG, "Could not delete message %d from the SIM: %s", sms.index, error_to_string(error));
+    }
+    if (!duplicate) {
+        postNotification(sms.number, sms.text);
+    }
+    return true;
+}
+
+void pollInbox(ModemState* modem) {
+    for (unsigned round = 0; round < MAX_INBOX_ROUNDS && !modem->stopRequested.load(); ++round) {
+        const error_t error = sendCommand(modem->uart, "AT+CMGL=\"ALL\"", listingBuffer,
+                                          sizeof(listingBuffer), pdMS_TO_TICKS(10000), true);
+        const bool truncated = error == ERROR_OUT_OF_RANGE;
+        if (error != ERROR_NONE && !truncated) {
+            if (!modem->stopRequested.load()) {
+                LOG_W(TAG, "Could not list the messages: %s", error_to_string(error));
+            }
+            return;
+        }
+        size_t handled = 0;
+        const bool complete = a7682e_inbox::parseListing(
+            listingBuffer, truncated, [&](const a7682e_inbox::IncomingSms& sms) {
+                if (!storeIncoming(modem, sms)) return false;
+                handled++;
+                return true;
+            });
+        // A cut-off listing continues in the next round, as what was handled is gone from the SIM
+        if (!complete || handled == 0) {
+            return;
+        }
+    }
+}
+
+void sendWorker(void* argument) {
+    auto* modem = static_cast<ModemState*>(argument);
+    QueuedSms sms {};
+    bool hasPending = false; // xQueuePeek is not exported to external apps, so hold the in-flight message locally
+    bool pendingSaved = false;
+    uint32_t pendingId = 0;
+    bool waitingToRetry = false;
+    TickType_t retryAt = 0;
+    TickType_t lastPoll = xTaskGetTickCount() - POLL_INTERVAL;
+    auto untilNextPoll = [&]() -> TickType_t {
+        const TickType_t elapsed = xTaskGetTickCount() - lastPoll;
+        return elapsed >= POLL_INTERVAL ? 0 : POLL_INTERVAL - elapsed;
+    };
+
+    while (!modem->stopRequested.load()) {
+        if (!modem->historyReady.load()) {
+            initHistory(modem);
+        }
+        handleOpenRequest();
+        if (untilNextPoll() == 0) {
+            pollSignal(modem);
+            if (modem->historyReady.load()) {
+                pollInbox(modem);
+            }
+            lastPoll = xTaskGetTickCount();
+        }
+        if (modem->stopRequested.load()) {
+            break;
+        }
+
+        if (!hasPending) {
+            if (xQueueReceive(modem->sendQueue, &sms, 0) != pdPASS) {
+                ulTaskNotifyTake(pdTRUE, untilNextPoll());
+                continue;
+            }
+            hasPending = true;
+            pendingSaved = false;
+            pendingId = 0;
+            waitingToRetry = false;
+            modem->inFlight.store(1);
+        }
+
+        // The conversation shows a message that is being sent, and keeps it when it can't be sent
+        if (!pendingSaved && modem->historyReady.load()) {
+            lockMutex(modem->fileMutex);
+            pendingSaved = history.append(sms.number, sms.body, A7682E_MESSAGE_SENDING, 0, false,
+                                          &pendingId, nullptr);
+            unlockMutex(modem->fileMutex);
+            modem->storageFailed.store(!pendingSaved);
+        }
+
+        if (waitingToRetry) {
+            const TickType_t untilRetry = retryAt - xTaskGetTickCount();
+            if (static_cast<int32_t>(untilRetry) > 0) {
+                const TickType_t poll = untilNextPoll();
+                ulTaskNotifyTake(pdTRUE, untilRetry < poll ? untilRetry : poll);
+                continue;
+            }
+        }
+
+        const error_t error = sendSmsNow(modem->uart, sms);
+        modem->lastSendError.store(error);
+        if (modem->stopRequested.load()) {
+            break;
+        }
+        if (error == ERROR_NONE) {
+            if (modem->historyReady.load()) {
+                lockMutex(modem->fileMutex);
+                const bool saved = pendingSaved ?
+                    history.setState(sms.number, pendingId, A7682E_MESSAGE_SENT) :
+                    history.append(sms.number, sms.body, A7682E_MESSAGE_SENT, 0, false, nullptr, nullptr);
+                unlockMutex(modem->fileMutex);
+                modem->storageFailed.store(!saved);
+            }
+            hasPending = false;
+            waitingToRetry = false;
+            modem->inFlight.store(0);
+            modem->sentMessages.fetch_add(1);
+        } else {
+            LOG_E(TAG, "SMS send failed; keeping it queued for retry: %s", error_to_string(error));
+            waitingToRetry = true;
+            retryAt = xTaskGetTickCount() + SEND_RETRY_DELAY;
+        }
+    }
+    xSemaphoreGive(modem->workerStopped);
+    // The stopper deletes this task; it must not run module code while the module unloads.
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    }
+}
+
+error_t releasePins() {
+    error_t result = ERROR_NONE;
+    if (state.pwrkeyPin != nullptr) {
+        result = gpio_descriptor_set_level(state.pwrkeyPin, false);
+        const error_t releaseError = gpio_descriptor_release(state.pwrkeyPin);
+        if (result == ERROR_NONE) result = releaseError;
+        state.pwrkeyPin = nullptr;
+    }
+    if (state.powerPin != nullptr) {
+        const error_t powerError = gpio_descriptor_set_level(state.powerPin, false);
+        const error_t releaseError = gpio_descriptor_release(state.powerPin);
+        if (result == ERROR_NONE) result = powerError;
+        if (result == ERROR_NONE) result = releaseError;
+        state.powerPin = nullptr;
+    }
+    if (result != ERROR_NONE) {
+        LOG_E(TAG, "Failed to fully release modem power pins: %s", error_to_string(result));
+    }
+    return result;
+}
+
+void releaseSyncObjects() {
+    if (state.sendQueue != nullptr) vQueueDelete(state.sendQueue);
+    if (state.workerStopped != nullptr) vSemaphoreDelete(state.workerStopped);
+    if (state.tableMutex != nullptr) vSemaphoreDelete(state.tableMutex);
+    if (state.fileMutex != nullptr) vSemaphoreDelete(state.fileMutex);
+    state.sendQueue = nullptr;
+    state.workerStopped = nullptr;
+    state.tableMutex = nullptr;
+    state.fileMutex = nullptr;
+}
+
+error_t startModem(Device* device) {
+    state.stopRequested.store(false);
+    state.initialized.store(false);
+    state.signal.store(A7682E_SIGNAL_UNAVAILABLE);
+    device_set_driver_data(device, &state);
+    state.uart = device_get_parent(device);
+    if (state.uart == nullptr || device_get_type(state.uart) != &UART_CONTROLLER_TYPE) {
+        return ERROR_INVALID_STATE;
+    }
+
+    state.powerPin = gpio_descriptor_acquire(state.expander, MODEM_POWER_PIN,
+                                             GPIO_FLAG_DIRECTION_OUTPUT, GPIO_OWNER_GPIO);
+    state.pwrkeyPin = gpio_descriptor_acquire(state.expander, MODEM_PWRKEY_PIN,
+                                              GPIO_FLAG_DIRECTION_OUTPUT, GPIO_OWNER_GPIO);
+    if (state.powerPin == nullptr || state.pwrkeyPin == nullptr) {
+        releasePins();
+        return ERROR_RESOURCE;
+    }
+
+    error_t error = gpio_descriptor_set_level(state.pwrkeyPin, false);
+    if (error == ERROR_NONE) error = gpio_descriptor_set_level(state.powerPin, true);
+    if (error != ERROR_NONE) {
+        releasePins();
+        return error;
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+    error = gpio_descriptor_set_level(state.pwrkeyPin, true);
+    if (error != ERROR_NONE) {
+        releasePins();
+        return error;
+    }
+    // PWRKEY is a ~1 s pulse; holding it asserted keeps the modem from booting
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    error = gpio_descriptor_set_level(state.pwrkeyPin, false);
+    if (error != ERROR_NONE) {
+        releasePins();
+        return error;
+    }
+    vTaskDelay(pdMS_TO_TICKS(4000));
+
+    const UartConfig uartSettings {
+        .baud_rate = UART_BAUD_RATE,
+        .data_bits = UART_CONTROLLER_DATA_8_BITS,
+        .parity = UART_CONTROLLER_PARITY_DISABLE,
+        .stop_bits = UART_CONTROLLER_STOP_BITS_1,
+    };
+    error = uart_controller_set_config(state.uart, &uartSettings);
+    if (error == ERROR_NONE) error = uart_controller_open(state.uart);
+    if (error == ERROR_NONE) error = initializeModem(state.uart);
+    if (error != ERROR_NONE) {
+        if (uart_controller_is_open(state.uart)) {
+            const error_t closeError = uart_controller_close(state.uart);
+            if (closeError != ERROR_NONE) {
+                LOG_E(TAG, "Failed to close modem UART after initialization failure: %s",
+                      error_to_string(closeError));
+            }
+        }
+        releasePins();
+        return error;
+    }
+
+    state.sendQueue = xQueueCreate(A7682E_SEND_QUEUE_CAPACITY, sizeof(QueuedSms));
+    state.workerStopped = xSemaphoreCreateBinary();
+    state.tableMutex = xSemaphoreCreateMutex();
+    state.fileMutex = xSemaphoreCreateMutex();
+    if (state.sendQueue == nullptr || state.workerStopped == nullptr ||
+        state.tableMutex == nullptr || state.fileMutex == nullptr) {
+        releaseSyncObjects();
+        const error_t closeError = uart_controller_close(state.uart);
+        if (closeError != ERROR_NONE) {
+            LOG_E(TAG, "Failed to close modem UART after allocation failure: %s",
+                  error_to_string(closeError));
+        }
+        releasePins();
+        return ERROR_OUT_OF_MEMORY;
+    }
+    history.setLocks({ state.tableMutex, lockMutex, unlockMutex });
+    state.historyReady.store(false);
+    state.storageFailed.store(false);
+    state.openRequest.store(0);
+
+    if (xTaskCreate(sendWorker, "a7682e-send", 8192, &state, 5, &state.worker) != pdPASS) {
+        releaseSyncObjects();
+        state.worker = nullptr;
+        const error_t closeError = uart_controller_close(state.uart);
+        if (closeError != ERROR_NONE) {
+            LOG_E(TAG, "Failed to close modem UART after worker creation failure: %s",
+                  error_to_string(closeError));
+        }
+        releasePins();
+        return ERROR_OUT_OF_MEMORY;
+    }
+
+    state.initialized.store(true);
+    return ERROR_NONE;
+}
+
+error_t stopModem(Device*) {
+    state.initialized.store(false);
+    state.signal.store(A7682E_SIGNAL_UNAVAILABLE);
+    if (state.worker != nullptr) {
+        state.stopRequested.store(true);
+        xTaskNotifyGive(state.worker);
+        if (xSemaphoreTake(state.workerStopped, pdMS_TO_TICKS(130000)) != pdPASS) {
+            return ERROR_TIMEOUT;
+        }
+        vTaskDelete(state.worker);
+        state.worker = nullptr;
+        // The notifications call into this module, so they must be gone before it can be unloaded
+        dismissNotifications();
+    }
+    state.historyReady.store(false);
+
+    if (state.uart != nullptr && uart_controller_is_open(state.uart)) {
+        const error_t error = uart_controller_close(state.uart);
+        if (error != ERROR_NONE) {
+            return error;
+        }
+    }
+    const error_t pinError = releasePins();
+    releaseSyncObjects();
+    state.uart = nullptr;
+    return pinError;
+}
+
+Driver modemDriver {
+    .name = "A7682E",
+    .compatible = modemCompatible,
+    .start_device = startModem,
+    .stop_device = stopModem,
+    .probe = nullptr,
+    .api = &A7682E_API,
+    .device_type = &A7682E_DEVICE_TYPE,
+    .internal = nullptr,
+};
+
+Driver* moduleDrivers[] = { nullptr };
+bool driverRegistered = false;
+
+// device_is_added() dereferences device->internal, which is null until constructed
+// (and again after destruct), e.g. when the module started without creating devices.
+bool isAdded(const Device* device) {
+    return device_is_constructed(device) && device_is_added(device);
+}
+
+error_t createDynamicDevice(Device* device, const char* name, void* config,
+                            Device* parent, Driver* driver) {
+    device->address = 0;
+    device->name = name;
+    device->config = config;
+    device->parent = nullptr;
+    device->flags = DEVICE_FLAG_DYNAMIC;
+    device->internal = nullptr;
+
+    error_t error = device_construct(device);
+    if (error != ERROR_NONE) return error;
+    device_set_parent(device, parent);
+    device_set_driver(device, driver);
+    error = device_add(device);
+    if (error == ERROR_NONE) error = device_start(device);
+    if (error != ERROR_NONE) {
+        if (device_is_added(device)) device_remove(device);
+        device_destruct(device);
+    }
+    return error;
+}
+
+error_t startModule() {
+    if (!isTDeckMaxFirmware()) {
+        LOG_I(TAG, "Not loading modem hardware on this firmware");
+        return ERROR_NONE;
+    }
+
+    error_t error = device_get_by_name("/", &rootDevice);
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Root device is unavailable: %s", error_to_string(error));
+        return error;
+    }
+    error = device_get_by_name("gpio0", &gpioController);
+    if (error != ERROR_NONE) {
+        device_put(rootDevice);
+        rootDevice = nullptr;
+        LOG_E(TAG, "GPIO controller is unavailable: %s", error_to_string(error));
+        return error;
+    }
+    error = device_get_first_by_compatible("xlsemi,xl9555", &state.expander);
+    if (error != ERROR_NONE) {
+        device_put(gpioController);
+        device_put(rootDevice);
+        gpioController = nullptr;
+        rootDevice = nullptr;
+        LOG_E(TAG, "T-Deck Max IO expander is unavailable: %s", error_to_string(error));
+        return error;
+    }
+
+    uartConfig = Esp32UartConfig {
+        .port = UART_NUM_1,
+        .pin_tx = { gpioController, MODEM_TX_PIN, GPIO_FLAG_NONE },
+        .pin_rx = { gpioController, MODEM_RX_PIN, GPIO_FLAG_NONE },
+        .pin_cts = { nullptr, 0, GPIO_FLAG_NONE },
+        .pin_rts = { nullptr, 0, GPIO_FLAG_NONE },
+    };
+    Driver* uartDriver = driver_find_compatible("espressif,esp32-uart");
+    if (uartDriver == nullptr) {
+        error = ERROR_NOT_FOUND;
+    } else {
+        error = createDynamicDevice(&uartDevice, "a7682e-uart", &uartConfig,
+                                    rootDevice, uartDriver);
+    }
+
+    if (error == ERROR_NONE) {
+        // The kernel only registers module->drivers after start() returns, which is too late
+        // for the modem device created here, so the driver is registered manually.
+        if (driver_construct_add(&modemDriver) != ERROR_NONE) {
+            error = ERROR_RESOURCE;
+        } else {
+            driverRegistered = true;
+            error = createDynamicDevice(&modemDevice, "a7682e", nullptr,
+                                        &uartDevice, &modemDriver);
+        }
+    }
+
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to start modem device: %s", error_to_string(error));
+        if (isAdded(&modemDevice)) {
+            if (device_is_ready(&modemDevice)) device_stop(&modemDevice);
+            device_remove(&modemDevice);
+            device_destruct(&modemDevice);
+        }
+        if (isAdded(&uartDevice)) {
+            if (device_is_ready(&uartDevice)) device_stop(&uartDevice);
+            device_remove(&uartDevice);
+            device_destruct(&uartDevice);
+        }
+        if (driverRegistered) {
+            driver_remove_destruct(&modemDriver);
+            driverRegistered = false;
+        }
+        device_put(state.expander);
+        device_put(gpioController);
+        device_put(rootDevice);
+        state.expander = nullptr;
+        gpioController = nullptr;
+        rootDevice = nullptr;
+    }
+    return error;
+}
+
+error_t stopModule() {
+    error_t error = ERROR_NONE;
+    if (isAdded(&modemDevice)) {
+        if (device_is_ready(&modemDevice)) error = device_stop(&modemDevice);
+        if (error == ERROR_NONE) error = device_remove(&modemDevice);
+        if (error == ERROR_NONE) error = device_destruct(&modemDevice);
+    }
+    if (error == ERROR_NONE && isAdded(&uartDevice)) {
+        if (device_is_ready(&uartDevice)) error = device_stop(&uartDevice);
+        if (error == ERROR_NONE) error = device_remove(&uartDevice);
+        if (error == ERROR_NONE) error = device_destruct(&uartDevice);
+    }
+    if (error != ERROR_NONE) {
+        LOG_E(TAG, "Failed to stop modem cleanly: %s", error_to_string(error));
+        return error;
+    }
+    if (driverRegistered) {
+        error = driver_remove_destruct(&modemDriver);
+        if (error != ERROR_NONE) {
+            LOG_E(TAG, "Failed to unregister modem driver: %s", error_to_string(error));
+            return error;
+        }
+        driverRegistered = false;
+    }
+    if (state.expander != nullptr) device_put(state.expander);
+    if (gpioController != nullptr) device_put(gpioController);
+    if (rootDevice != nullptr) device_put(rootDevice);
+    state.expander = nullptr;
+    gpioController = nullptr;
+    rootDevice = nullptr;
+    return ERROR_NONE;
+}
+
+const ModuleSymbol moduleSymbols[] = {
+    DEFINE_MODULE_SYMBOL(A7682E_DEVICE_TYPE),
+    DEFINE_MODULE_SYMBOL(A7682E_API),
+    DEFINE_MODULE_SYMBOL(a7682e_get_status),
+    DEFINE_MODULE_SYMBOL(a7682e_send_sms),
+    DEFINE_MODULE_SYMBOL(a7682e_get_conversations),
+    DEFINE_MODULE_SYMBOL(a7682e_get_messages),
+    DEFINE_MODULE_SYMBOL(a7682e_mark_read),
+    MODULE_SYMBOL_TERMINATOR,
+};
+
+} // namespace
+
+extern "C" {
+
+const DeviceType A7682E_DEVICE_TYPE { .name = "a7682e" };
+const A7682eApi A7682E_API {
+    .get_status = a7682e_get_status,
+    .send_sms = a7682e_send_sms,
+    .get_conversations = a7682e_get_conversations,
+    .get_messages = a7682e_get_messages,
+    .mark_read = a7682e_mark_read,
+};
+
+error_t a7682e_get_status(Device* device, A7682eStatus* outStatus) {
+    if (device == nullptr || outStatus == nullptr ||
+        device_get_type(device) != &A7682E_DEVICE_TYPE) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    auto* modem = static_cast<ModemState*>(device_get_driver_data(device));
+    if (modem == nullptr || !modem->initialized.load()) {
+        return ERROR_INVALID_STATE;
+    }
+    outStatus->initialized = true;
+    outStatus->queued_messages = static_cast<uint8_t>(uxQueueMessagesWaiting(modem->sendQueue) + modem->inFlight.load());
+    outStatus->sent_messages = modem->sentMessages.load();
+    outStatus->last_send_error = modem->lastSendError.load();
+    outStatus->signal = modem->signal.load();
+    outStatus->history_ready = modem->historyReady.load();
+    outStatus->storage_failed = modem->storageFailed.load();
+    outStatus->history_revision = history.revision();
+    return ERROR_NONE;
+}
+
+error_t a7682e_get_conversations(Device* device, A7682eConversation* outConversations,
+                                 size_t capacity, size_t* outCount) {
+    if (device == nullptr || outConversations == nullptr || outCount == nullptr ||
+        device_get_type(device) != &A7682E_DEVICE_TYPE) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    auto* modem = static_cast<ModemState*>(device_get_driver_data(device));
+    if (modem == nullptr || !modem->initialized.load()) return ERROR_INVALID_STATE;
+    history.conversations(outConversations, capacity, outCount);
+    return ERROR_NONE;
+}
+
+error_t a7682e_get_messages(Device* device, const char* phoneNumber, A7682eMessage* outMessages,
+                            size_t capacity, size_t* outCount) {
+    if (device == nullptr || phoneNumber == nullptr || outMessages == nullptr || outCount == nullptr ||
+        strlen(phoneNumber) > A7682E_PHONE_NUMBER_MAX || device_get_type(device) != &A7682E_DEVICE_TYPE) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    auto* modem = static_cast<ModemState*>(device_get_driver_data(device));
+    if (modem == nullptr || !modem->initialized.load() || !modem->historyReady.load()) {
+        return ERROR_INVALID_STATE;
+    }
+    lockMutex(modem->fileMutex);
+    const bool read = history.messages(phoneNumber, outMessages, capacity, outCount);
+    unlockMutex(modem->fileMutex);
+    return read ? ERROR_NONE : ERROR_RESOURCE;
+}
+
+error_t a7682e_mark_read(Device* device, const char* phoneNumber) {
+    if (device == nullptr || phoneNumber == nullptr || strlen(phoneNumber) > A7682E_PHONE_NUMBER_MAX ||
+        device_get_type(device) != &A7682E_DEVICE_TYPE) {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    auto* modem = static_cast<ModemState*>(device_get_driver_data(device));
+    if (modem == nullptr || !modem->initialized.load() || !modem->historyReady.load()) {
+        return ERROR_INVALID_STATE;
+    }
+    lockMutex(modem->fileMutex);
+    const bool marked = history.markRead(phoneNumber);
+    unlockMutex(modem->fileMutex);
+    return marked ? ERROR_NONE : ERROR_RESOURCE;
+}
+
+error_t a7682e_send_sms(Device* device, const char* phoneNumber, const char* message) {
+    if (device == nullptr || device_get_type(device) != &A7682E_DEVICE_TYPE ||
+        !validNumber(phoneNumber) || message == nullptr || message[0] == '\0') {
+        return ERROR_INVALID_ARGUMENT;
+    }
+    const size_t messageLength = strlen(message);
+    if (messageLength > A7682E_MESSAGE_MAX) return ERROR_OUT_OF_RANGE;
+    for (size_t i = 0; i < messageLength; ++i) {
+        if (!isSingleSeptetAscii(static_cast<unsigned char>(message[i]))) {
+            return ERROR_INVALID_ARGUMENT;
+        }
+    }
+
+    auto* modem = static_cast<ModemState*>(device_get_driver_data(device));
+    if (modem == nullptr || !modem->initialized.load()) return ERROR_INVALID_STATE;
+
+    QueuedSms sms {};
+    memcpy(sms.number, phoneNumber, strlen(phoneNumber) + 1);
+    memcpy(sms.body, message, messageLength + 1);
+    if (xQueueSend(modem->sendQueue, &sms, 0) != pdPASS) {
+        return ERROR_RESOURCE;
+    }
+    if (modem->worker != nullptr) {
+        xTaskNotifyGive(modem->worker);
+    }
+    return ERROR_NONE;
+}
+
+Module a7682e_module {
+    .name = "a7682e",
+    .start = startModule,
+    .stop = stopModule,
+    .drivers = moduleDrivers,
+    .symbols = moduleSymbols,
+    .internal = nullptr,
+};
+
+#define ENTRY_NAME_INNER(name) #name
+#define ENTRY_NAME(name) ENTRY_NAME_INNER(name)
+Module* module_main(int, char*[]) __asm__(ENTRY_NAME(main));
+
+Module* module_main(int, char*[]) {
+    return &a7682e_module;
+}
+
+}
