@@ -44,8 +44,9 @@ constexpr TickType_t SEND_RETRY_DELAY = pdMS_TO_TICKS(30000);
 constexpr TickType_t POLL_INTERVAL = pdMS_TO_TICKS(10000);
 // A listing is complete when the modem has been silent this long after its last "OK"
 constexpr TickType_t LISTING_SETTLE = pdMS_TO_TICKS(300);
-constexpr size_t LISTING_BUFFER_SIZE = 2560;
-constexpr unsigned MAX_INBOX_ROUNDS = 5;
+constexpr size_t INBOX_BUFFER_SIZE = 640;
+constexpr unsigned MAX_INBOX_SLOTS_PER_POLL = 8;
+constexpr TickType_t INBOX_BATCH_TIME = pdMS_TO_TICKS(1500);
 constexpr size_t MAX_DIRECTORY_ENTRIES = 64;
 constexpr size_t NOTIFICATION_ID_MEMORY = NOTIFICATION_HISTORY_CAPACITY;
 
@@ -72,13 +73,28 @@ struct ModemState {
     std::atomic<error_t> lastSendError { ERROR_NONE };
     std::atomic<uint32_t> sentMessages { 0 };
     std::atomic<uint8_t> inFlight { 0 };
+    std::atomic<uint8_t> outstanding { 0 };
     std::atomic<A7682eSignal> signal { A7682E_SIGNAL_UNAVAILABLE };
 };
 
 ModemState state;
 a7682e_history::History history;
-char listingBuffer[LISTING_BUFFER_SIZE];
+char inboxBuffer[INBOX_BUFFER_SIZE];
+unsigned nextInboxSlot = 1;
+struct PendingFinish {
+    bool active = false;
+    char number[A7682E_PHONE_NUMBER_MAX + 1] {};
+    uint32_t id = 0;
+};
+PendingFinish pendingFinish;
 uint32_t notificationIds[NOTIFICATION_ID_MEMORY] {};
+struct NotificationTarget {
+    uint32_t token;
+    uint32_t identity;
+    char number[A7682E_PHONE_NUMBER_MAX + 1];
+};
+NotificationTarget notificationTargets[NOTIFICATION_ID_MEMORY] {};
+uint32_t nextNotificationToken = 0;
 size_t nextNotificationSlot = 0;
 Device uartDevice {};
 Device modemDevice {};
@@ -102,7 +118,9 @@ bool isTDeckMaxFirmware() {
 // an "OK" line (a message in it may say "OK" itself), and too long lines or too much output are cut
 // off instead of being an error. ERROR_OUT_OF_RANGE then means that the output was cut off.
 error_t readResponse(Device* uart, char* response, size_t responseCapacity,
-                     bool waitForPrompt, TickType_t timeout, bool settle = false) {
+                     bool waitForPrompt, TickType_t timeout, bool settle = false,
+                     bool* rejected = nullptr, bool allowLongLines = false) {
+    if (rejected != nullptr) *rejected = false;
     if (response == nullptr || responseCapacity < 8) {
         return ERROR_INVALID_ARGUMENT;
     }
@@ -160,6 +178,7 @@ error_t readResponse(Device* uart, char* response, size_t responseCapacity,
                     okSeen = true;
                 } else if (strcmp(line, "ERROR") == 0 || strncmp(line, "+CME ERROR:", 11) == 0 ||
                            strncmp(line, "+CMS ERROR:", 11) == 0) {
+                    if (rejected != nullptr) *rejected = true;
                     if (!settle) return ERROR_RESOURCE;
                     errorSeen = true;
                 }
@@ -172,7 +191,7 @@ error_t readResponse(Device* uart, char* response, size_t responseCapacity,
             errorSeen = false;
             if (lineLength + 1 < sizeof(line)) {
                 line[lineLength++] = static_cast<char>(byte);
-            } else if (settle) {
+            } else if (settle || allowLongLines) {
                 lineTooLong = true;
             } else {
                 return ERROR_OUT_OF_RANGE;
@@ -183,7 +202,8 @@ error_t readResponse(Device* uart, char* response, size_t responseCapacity,
 }
 
 error_t sendCommand(Device* uart, const char* command, char* response,
-                    size_t responseCapacity, TickType_t timeout, bool settle = false) {
+                    size_t responseCapacity, TickType_t timeout, bool settle = false,
+                    bool allowLongLines = false) {
     error_t error = uart_controller_flush_input(uart);
     if (error != ERROR_NONE) return error;
     const size_t commandLength = strlen(command);
@@ -193,7 +213,7 @@ error_t sendCommand(Device* uart, const char* command, char* response,
     error = uart_controller_write_bytes(uart, reinterpret_cast<const uint8_t*>("\r\n"), 2,
                                         pdMS_TO_TICKS(1000));
     if (error != ERROR_NONE) return error;
-    return readResponse(uart, response, responseCapacity, false, timeout, settle);
+    return readResponse(uart, response, responseCapacity, false, timeout, settle, nullptr, allowLongLines);
 }
 
 error_t initializeModem(Device* uart) {
@@ -201,6 +221,7 @@ error_t initializeModem(Device* uart) {
     const char* const commands[] = {
         "AT",
         "ATE0",
+        "AT+CMEE=1",
         "AT+CPIN?",
         "AT+CSQ",
         "AT+CREG?",
@@ -304,7 +325,8 @@ bool isSingleSeptetAscii(unsigned char character) {
     }
 }
 
-error_t sendSmsNow(Device* uart, const QueuedSms& sms) {
+error_t sendSmsNow(Device* uart, const QueuedSms& sms, bool& unknown) {
+    unknown = false;
     char command[A7682E_PHONE_NUMBER_MAX + 16] {};
     char response[256] {};
     const int written = snprintf(command, sizeof(command), "AT+CMGS=\"%s\"", sms.number);
@@ -312,7 +334,9 @@ error_t sendSmsNow(Device* uart, const QueuedSms& sms) {
         return ERROR_OUT_OF_RANGE;
     }
 
-    error_t error = uart_controller_flush_input(uart);
+    error_t error = sendCommand(uart, "AT+CMGF=1", response, sizeof(response), pdMS_TO_TICKS(5000));
+    if (error != ERROR_NONE) return error;
+    error = uart_controller_flush_input(uart);
     if (error == ERROR_NONE) {
         error = uart_controller_write_bytes(uart, reinterpret_cast<const uint8_t*>(command),
                                             static_cast<size_t>(written), pdMS_TO_TICKS(1000));
@@ -333,8 +357,14 @@ error_t sendSmsNow(Device* uart, const QueuedSms& sms) {
     if (error != ERROR_NONE) return error;
     const uint8_t endOfMessage = 0x1a;
     error = uart_controller_write_byte(uart, endOfMessage, pdMS_TO_TICKS(1000));
-    if (error != ERROR_NONE) return error;
-    return readResponse(uart, response, sizeof(response), false, pdMS_TO_TICKS(120000));
+    if (error != ERROR_NONE) {
+        unknown = true;
+        return error;
+    }
+    bool rejected = false;
+    error = readResponse(uart, response, sizeof(response), false, pdMS_TO_TICKS(120000), false, &rejected);
+    unknown = error != ERROR_NONE && !rejected;
+    return error;
 }
 
 void lockMutex(void* mutex) {
@@ -379,18 +409,26 @@ bool initHistory(ModemState* modem) {
 
     lockMutex(modem->fileMutex);
     history.configure(directory);
+    if (!history.recoverJournal()) {
+        unlockMutex(modem->fileMutex);
+        LOG_E(TAG, "Could not recover interrupted history write");
+        return false;
+    }
     directoryNames.count = 0;
     const error_t listError = directory_list(directory, &directoryNames, collectName);
+    bool indexed = true;
     if (listError == ERROR_NONE) {
         for (size_t i = 0; i < directoryNames.count; ++i) {
             // Messages that were still being sent when the module stopped are not going to be sent
             if (!history.indexFile(directoryNames.names[i], true)) {
                 LOG_W(TAG, "Could not read conversation %s", directoryNames.names[i]);
+                indexed = false;
+                break;
             }
         }
     }
     unlockMutex(modem->fileMutex);
-    if (listError != ERROR_NONE) {
+    if (listError != ERROR_NONE || !indexed) {
         return false;
     }
     modem->historyReady.store(true);
@@ -410,10 +448,15 @@ void onNotificationAction(uint32_t, void* data) {
 void postNotification(const char* number, const char* text) {
     NotificationContext context = notification_context_for_app(APP_ID, text);
     notification_context_set_title(&context, number);
-    const size_t position = history.positionOf(number);
-    if (position != SIZE_MAX) {
+    const uint32_t identity = history.identityOf(number);
+    if (identity != 0) {
+        do { ++nextNotificationToken; } while (nextNotificationToken == 0);
+        auto& target = notificationTargets[nextNotificationSlot];
+        target.token = nextNotificationToken;
+        target.identity = identity;
+        snprintf(target.number, sizeof(target.number), "%s", number);
         notification_context_set_action(&context, onNotificationAction,
-                                        reinterpret_cast<void*>(position + 1));
+                                        reinterpret_cast<void*>(static_cast<uintptr_t>(target.token)));
     }
     uint32_t id = 0;
     const error_t error = notification_send(&context, &id);
@@ -434,6 +477,7 @@ void dismissNotifications() {
             notification_dismiss(id);
             id = 0;
         }
+        for (auto& target : notificationTargets) target.token = 0;
     }
 }
 
@@ -441,8 +485,16 @@ void dismissNotifications() {
 void handleOpenRequest() {
     const uint32_t request = state.openRequest.exchange(0);
     if (request == 0) return;
-    char number[A7682E_PHONE_NUMBER_MAX + 1];
-    if (!history.numberAt(request - 1, number, sizeof(number)) || app_manager_is_running(APP_ID)) {
+    char number[A7682E_PHONE_NUMBER_MAX + 1] {};
+    uint32_t identity = 0;
+    for (const auto& target : notificationTargets) {
+        if (target.token == request) {
+            snprintf(number, sizeof(number), "%s", target.number);
+            identity = target.identity;
+            break;
+        }
+    }
+    if (number[0] == '\0' || history.identityOf(number) != identity || app_manager_is_running(APP_ID)) {
         return;
     }
     char argument[A7682E_PHONE_NUMBER_MAX + 8];
@@ -473,13 +525,21 @@ void pollSignal(ModemState* modem) {
     }
 }
 
-// Saves a received message and only then deletes it from the SIM, so that it can't get lost
-bool storeIncoming(ModemState* modem, const a7682e_inbox::IncomingSms& sms) {
+// Saves a received message before deleting it from the modem's preferred storage.
+bool storeIncoming(ModemState* modem, const a7682e_inbox::IncomingSms& sms, bool& removed) {
+    removed = false;
+    for (const char* p = sms.number; *p != '\0'; ++p) {
+        if (!((*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'Z') ||
+              (*p >= 'a' && *p <= 'z') || *p == '+')) {
+            LOG_E(TAG, "Unsupported sender ID; message %d remains in modem storage", sms.index);
+            return false;
+        }
+    }
     uint32_t id = 0;
     bool duplicate = false;
     lockMutex(modem->fileMutex);
     const bool stored = history.append(sms.number, sms.text, A7682E_MESSAGE_UNREAD, sms.fingerprint,
-                                       true, &id, &duplicate);
+                                       true, &id, &duplicate, true, sms.identity, sms.identityLength);
     unlockMutex(modem->fileMutex);
     modem->storageFailed.store(!stored);
     if (!stored) {
@@ -487,6 +547,7 @@ bool storeIncoming(ModemState* modem, const a7682e_inbox::IncomingSms& sms) {
         return false;
     }
 
+    if (modem->stopRequested.load()) return true;
     char command[24];
     char response[64];
     snprintf(command, sizeof(command), "AT+CMGD=%d", sms.index);
@@ -494,6 +555,18 @@ bool storeIncoming(ModemState* modem, const a7682e_inbox::IncomingSms& sms) {
                                       pdMS_TO_TICKS(5000));
     if (error != ERROR_NONE) {
         LOG_W(TAG, "Could not delete message %d from the SIM: %s", sms.index, error_to_string(error));
+    } else {
+        removed = true;
+        lockMutex(modem->fileMutex);
+        const bool finished = history.finishIncoming(sms.number, id);
+        unlockMutex(modem->fileMutex);
+        if (!finished) {
+            pendingFinish.active = true;
+            pendingFinish.id = id;
+            snprintf(pendingFinish.number, sizeof(pendingFinish.number), "%s", sms.number);
+            modem->storageFailed.store(true);
+            LOG_E(TAG, "Could not retire deleted message %d; retrying storage", sms.index);
+        }
     }
     if (!duplicate) {
         postNotification(sms.number, sms.text);
@@ -502,27 +575,59 @@ bool storeIncoming(ModemState* modem, const a7682e_inbox::IncomingSms& sms) {
 }
 
 void pollInbox(ModemState* modem) {
-    for (unsigned round = 0; round < MAX_INBOX_ROUNDS && !modem->stopRequested.load(); ++round) {
-        const error_t error = sendCommand(modem->uart, "AT+CMGL=\"ALL\"", listingBuffer,
-                                          sizeof(listingBuffer), pdMS_TO_TICKS(10000), true);
-        const bool truncated = error == ERROR_OUT_OF_RANGE;
-        if (error != ERROR_NONE && !truncated) {
-            if (!modem->stopRequested.load()) {
-                LOG_W(TAG, "Could not list the messages: %s", error_to_string(error));
+    if (pendingFinish.active) {
+        lockMutex(modem->fileMutex);
+        const bool finished = history.finishIncoming(pendingFinish.number, pendingFinish.id);
+        unlockMutex(modem->fileMutex);
+        if (!finished) {
+            modem->storageFailed.store(true);
+            return;
+        }
+        pendingFinish.active = false;
+        modem->storageFailed.store(false);
+    }
+    error_t error = sendCommand(modem->uart, "AT+CPMS?", inboxBuffer, sizeof(inboxBuffer), pdMS_TO_TICKS(5000));
+    unsigned capacity = 0;
+    if (error != ERROR_NONE || !a7682e_inbox::parseStorageCapacity(inboxBuffer, capacity)) {
+        LOG_W(TAG, "Could not query modem message storage: %s", error_to_string(error));
+        return;
+    }
+    if (capacity == 0) return;
+    if (nextInboxSlot > capacity) nextInboxSlot = 1;
+    error = sendCommand(modem->uart, "AT+CMGF=0", inboxBuffer, sizeof(inboxBuffer), pdMS_TO_TICKS(5000));
+    if (error != ERROR_NONE) {
+        LOG_W(TAG, "Could not select PDU mode: %s", error_to_string(error));
+        return;
+    }
+    const TickType_t started = xTaskGetTickCount();
+    for (unsigned count = 0; count < MAX_INBOX_SLOTS_PER_POLL && !modem->stopRequested.load(); ++count) {
+        const unsigned slot = nextInboxSlot;
+        nextInboxSlot = slot == capacity ? 1 : slot + 1;
+        char command[32];
+        snprintf(command, sizeof(command), "AT+CMGR=%u", slot);
+        error = sendCommand(modem->uart, command, inboxBuffer, sizeof(inboxBuffer), pdMS_TO_TICKS(10000),
+                            false, true);
+        if (error == ERROR_NONE) {
+            a7682e_inbox::IncomingSms sms {};
+            const auto result = a7682e_inbox::parseRead(inboxBuffer, static_cast<int>(slot), sms);
+            if (result == a7682e_inbox::ReadResult::Received && !modem->stopRequested.load()) {
+                bool removed = false;
+                storeIncoming(modem, sms, removed);
+            } else if (result == a7682e_inbox::ReadResult::Invalid) {
+                LOG_W(TAG, "Invalid PDU in modem slot %u; leaving it in storage", slot);
             }
-            return;
+        } else if (!modem->stopRequested.load() &&
+                   !(error == ERROR_RESOURCE &&
+                     (strstr(inboxBuffer, "+CMS ERROR: 321") != nullptr ||
+                      strstr(inboxBuffer, "+CMS ERROR: Invalid memory index") != nullptr))) {
+            LOG_W(TAG, "Could not read modem slot %u: %s (%s)", slot, error_to_string(error), inboxBuffer);
+            break;
         }
-        size_t handled = 0;
-        const bool complete = a7682e_inbox::parseListing(
-            listingBuffer, truncated, [&](const a7682e_inbox::IncomingSms& sms) {
-                if (!storeIncoming(modem, sms)) return false;
-                handled++;
-                return true;
-            });
-        // A cut-off listing continues in the next round, as what was handled is gone from the SIM
-        if (!complete || handled == 0) {
-            return;
-        }
+        if (pendingFinish.active || nextInboxSlot == 1 || xTaskGetTickCount() - started >= INBOX_BATCH_TIME) break;
+    }
+    if (!modem->stopRequested.load()) {
+        error = sendCommand(modem->uart, "AT+CMGF=1", inboxBuffer, sizeof(inboxBuffer), pdMS_TO_TICKS(5000));
+        if (error != ERROR_NONE) LOG_W(TAG, "Could not restore text mode: %s", error_to_string(error));
     }
 }
 
@@ -533,6 +638,8 @@ void sendWorker(void* argument) {
     bool pendingSaved = false;
     uint32_t pendingId = 0;
     bool waitingToRetry = false;
+    bool resultPending = false;
+    uint8_t resultState = A7682E_MESSAGE_SENT;
     TickType_t retryAt = 0;
     TickType_t lastPoll = xTaskGetTickCount() - POLL_INTERVAL;
     auto untilNextPoll = [&]() -> TickType_t {
@@ -543,6 +650,12 @@ void sendWorker(void* argument) {
     while (!modem->stopRequested.load()) {
         if (!modem->historyReady.load()) {
             initHistory(modem);
+        }
+        if (modem->historyReady.load()) {
+            lockMutex(modem->fileMutex);
+            const bool recovered = history.recoverRefreshes();
+            unlockMutex(modem->fileMutex);
+            if (!recovered) modem->storageFailed.store(true);
         }
         handleOpenRequest();
         if (untilNextPoll() == 0) {
@@ -565,14 +678,21 @@ void sendWorker(void* argument) {
             pendingSaved = false;
             pendingId = 0;
             waitingToRetry = false;
+            resultPending = false;
             modem->inFlight.store(1);
         }
 
         // The conversation shows a message that is being sent, and keeps it when it can't be sent
         if (!pendingSaved && modem->historyReady.load()) {
             lockMutex(modem->fileMutex);
-            pendingSaved = history.append(sms.number, sms.body, A7682E_MESSAGE_SENDING, 0, false,
-                                          &pendingId, nullptr);
+            bool found = false;
+            const bool checked = pendingId == 0 || history.hasMessage(sms.number, pendingId, found);
+            if (checked && found) pendingSaved = true;
+            else if (checked) {
+                pendingId = 0;
+                pendingSaved = history.append(sms.number, sms.body, A7682E_MESSAGE_SENDING, 0, false,
+                                              &pendingId, nullptr);
+            }
             unlockMutex(modem->fileMutex);
             modem->storageFailed.store(!pendingSaved);
         }
@@ -586,24 +706,44 @@ void sendWorker(void* argument) {
             }
         }
 
-        const error_t error = sendSmsNow(modem->uart, sms);
+        if (!pendingSaved) {
+            modem->storageFailed.store(true);
+            waitingToRetry = true;
+            retryAt = xTaskGetTickCount() + SEND_RETRY_DELAY;
+            continue;
+        }
+
+        if (resultPending) {
+            lockMutex(modem->fileMutex);
+            const bool saved = history.setState(sms.number, pendingId, resultState);
+            unlockMutex(modem->fileMutex);
+            modem->storageFailed.store(!saved);
+            if (!saved) {
+                LOG_E(TAG, "Could not save SMS result; retrying storage only");
+                waitingToRetry = true;
+                retryAt = xTaskGetTickCount() + SEND_RETRY_DELAY;
+                continue;
+            }
+            hasPending = false;
+            waitingToRetry = false;
+            resultPending = false;
+            modem->inFlight.store(0);
+            modem->outstanding.fetch_sub(1);
+            continue;
+        }
+
+        bool unknown = false;
+        const error_t error = sendSmsNow(modem->uart, sms, unknown);
         modem->lastSendError.store(error);
         if (modem->stopRequested.load()) {
             break;
         }
-        if (error == ERROR_NONE) {
-            if (modem->historyReady.load()) {
-                lockMutex(modem->fileMutex);
-                const bool saved = pendingSaved ?
-                    history.setState(sms.number, pendingId, A7682E_MESSAGE_SENT) :
-                    history.append(sms.number, sms.body, A7682E_MESSAGE_SENT, 0, false, nullptr, nullptr);
-                unlockMutex(modem->fileMutex);
-                modem->storageFailed.store(!saved);
-            }
-            hasPending = false;
+        if (error == ERROR_NONE || unknown) {
+            resultState = unknown ? A7682E_MESSAGE_UNKNOWN : A7682E_MESSAGE_SENT;
+            resultPending = true;
             waitingToRetry = false;
-            modem->inFlight.store(0);
-            modem->sentMessages.fetch_add(1);
+            if (unknown) LOG_E(TAG, "SMS submission outcome unknown; not retrying: %s", error_to_string(error));
+            else modem->sentMessages.fetch_add(1);
         } else {
             LOG_E(TAG, "SMS send failed; keeping it queued for retry: %s", error_to_string(error));
             waitingToRetry = true;
@@ -728,6 +868,10 @@ error_t startModem(Device* device) {
     history.setLocks({ state.tableMutex, lockMutex, unlockMutex });
     state.historyReady.store(false);
     state.storageFailed.store(false);
+    state.outstanding.store(0);
+    state.inFlight.store(0);
+    nextInboxSlot = 1;
+    pendingFinish = PendingFinish {};
     state.openRequest.store(0);
 
     if (xTaskCreate(sendWorker, "a7682e-send", 8192, &state, 5, &state.worker) != pdPASS) {
@@ -964,7 +1108,7 @@ error_t a7682e_get_status(Device* device, A7682eStatus* outStatus) {
         return ERROR_INVALID_STATE;
     }
     outStatus->initialized = true;
-    outStatus->queued_messages = static_cast<uint8_t>(uxQueueMessagesWaiting(modem->sendQueue) + modem->inFlight.load());
+    outStatus->queued_messages = modem->outstanding.load();
     outStatus->sent_messages = modem->sentMessages.load();
     outStatus->last_send_error = modem->lastSendError.load();
     outStatus->signal = modem->signal.load();
@@ -1036,7 +1180,12 @@ error_t a7682e_send_sms(Device* device, const char* phoneNumber, const char* mes
     QueuedSms sms {};
     memcpy(sms.number, phoneNumber, strlen(phoneNumber) + 1);
     memcpy(sms.body, message, messageLength + 1);
+    uint8_t count = modem->outstanding.load();
+    do {
+        if (count >= A7682E_SEND_QUEUE_CAPACITY) return ERROR_RESOURCE;
+    } while (!modem->outstanding.compare_exchange_weak(count, static_cast<uint8_t>(count + 1)));
     if (xQueueSend(modem->sendQueue, &sms, 0) != pdPASS) {
+        modem->outstanding.fetch_sub(1);
         return ERROR_RESOURCE;
     }
     if (modem->worker != nullptr) {

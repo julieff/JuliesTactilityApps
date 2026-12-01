@@ -10,9 +10,12 @@
 #ifdef _WIN32
 #include <direct.h>
 #define MAKE_DIRECTORY(path) _mkdir(path)
+#define REMOVE_DIRECTORY(path) _rmdir(path)
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #define MAKE_DIRECTORY(path) mkdir(path, 0777)
+#define REMOVE_DIRECTORY(path) rmdir(path)
 #endif
 
 using namespace a7682e_history;
@@ -22,6 +25,7 @@ static std::string makeDirectory(const char* name) {
     MAKE_DIRECTORY(path.c_str());
     for (const char* file : { "c_+31612345678.bin", "c_+31600000000.bin", "c_+31699999999.bin" }) {
         std::remove((path + "/" + file).c_str());
+        std::remove((path + "/" + file + ".pdu").c_str());
     }
     return path;
 }
@@ -81,6 +85,11 @@ static void testConversationsAreSeparateAndOrdered() {
     assert(conversations[0].count == 2 && conversations[0].unread == 2);
     assert(std::string(conversations[1].number) == "+31699999999");
     assert(load(history, "+31699999999").size() == 1);
+    history.conversations(conversations, 1, &count);
+    assert(count == 1 && std::string(conversations[0].number) == "+31600000000");
+    assert(history.append("+31699999999", "newest", A7682E_MESSAGE_UNREAD, 4, false, nullptr, nullptr));
+    history.conversations(conversations, 1, &count);
+    assert(count == 1 && std::string(conversations[0].number) == "+31699999999");
 }
 
 static void testStatesAndUnreadAreStored() {
@@ -97,13 +106,13 @@ static void testStatesAndUnreadAreStored() {
     assert(messages[0].state == A7682E_MESSAGE_SENT);
     assert(messages[1].state == A7682E_MESSAGE_READ);
 
-    // A message that was still being sent when the device stopped is a failed one
+    // A message that was still being sent when the device stopped has an unknown outcome
     uint32_t pending = 0;
     history.append("+31600000000", "stuck", A7682E_MESSAGE_SENDING, 0, false, &pending, nullptr);
     History reloaded;
     reloaded.configure(directory.c_str());
     assert(reloaded.indexFile("c_+31600000000.bin", true));
-    assert(load(reloaded, "+31600000000").back().state == A7682E_MESSAGE_FAILED);
+    assert(load(reloaded, "+31600000000").back().state == A7682E_MESSAGE_UNKNOWN);
 }
 
 static void testDuplicateReceivedMessagesAreIgnored() {
@@ -117,9 +126,31 @@ static void testDuplicateReceivedMessagesAreIgnored() {
     assert(history.append("+31600000000", "same", A7682E_MESSAGE_UNREAD, fingerprint, true, nullptr, &duplicate));
     assert(duplicate);
     assert(load(history, "+31600000000").size() == 1);
+    History reloaded;
+    reloaded.configure(directory.c_str());
+    assert(reloaded.append("+31600000000", "same", A7682E_MESSAGE_UNREAD, fingerprint, true, nullptr, &duplicate));
+    assert(duplicate);
+    A7682eConversation conversation {};
+    size_t count = 0;
+    reloaded.conversations(&conversation, 1, &count);
+    assert(count == 1 && conversation.count == 1);
     // A message that was sent again isn't a duplicate
     assert(history.append("+31600000000", "same", A7682E_MESSAGE_SENDING, fingerprint, true, nullptr, &duplicate));
     assert(!duplicate);
+}
+
+static void testOpenErrorIsNotMissingConversation() {
+    const std::string directory = makeDirectory("sms-history-test-open");
+    const std::string path = directory + "/c_1.bin";
+    MAKE_DIRECTORY(path.c_str());
+    History history;
+    history.configure(directory.c_str());
+    A7682eMessage message {};
+    size_t count = 0;
+    assert(!history.messages("1", &message, 1, &count));
+    assert(!history.markRead("1"));
+    assert(!history.append("1", "test", A7682E_MESSAGE_SENT, 0, false, nullptr, nullptr));
+    REMOVE_DIRECTORY(path.c_str());
 }
 
 static void testDamagedSlotIsSkippedAndReused() {
@@ -139,40 +170,207 @@ static void testDamagedSlotIsSkippedAndReused() {
     assert(messages.size() == 2 && std::string(messages[1].text) == "three");
 }
 
-static std::vector<a7682e_inbox::IncomingSms> parse(const char* text, bool truncated = false) {
-    std::string copy = text;
-    std::vector<a7682e_inbox::IncomingSms> result;
-    const bool ok = a7682e_inbox::parseListing(copy.data(), truncated, [&](const a7682e_inbox::IncomingSms& sms) {
-        result.push_back(sms);
-        return true;
-    });
-    assert(ok || truncated);
-    return result;
+static void testInterruptedAppendPreservesRetainedMessages() {
+    const std::string directory = makeDirectory("sms-history-test-interrupted");
+    History history;
+    history.configure(directory.c_str());
+    for (size_t i = 0; i < MAX_MESSAGES; ++i) {
+        const std::string text = "message " + std::to_string(i);
+        assert(history.append("+31600000000", text.c_str(), A7682E_MESSAGE_UNREAD, i, false, nullptr, nullptr));
+    }
+    const std::string path = directory + "/c_+31600000000.bin";
+    FILE* file = std::fopen(path.c_str(), "r+b");
+    assert(file != nullptr);
+    assert(std::fseek(file, static_cast<long>(MAX_MESSAGES * RECORD_SIZE), SEEK_SET) == 0);
+    const char partial[] = "partial";
+    assert(std::fwrite(partial, 1, sizeof(partial), file) == sizeof(partial));
+    assert(std::fclose(file) == 0);
+    auto messages = load(history, "+31600000000");
+    assert(messages.size() == MAX_MESSAGES);
+    assert(std::string(messages.front().text) == "message 0");
+    assert(std::string(messages.back().text) == "message 199");
+    assert(history.append("+31600000000", "new", A7682E_MESSAGE_UNREAD, 201, false, nullptr, nullptr));
+    messages = load(history, "+31600000000");
+    assert(messages.size() == MAX_MESSAGES);
+    assert(std::string(messages.front().text) == "message 1");
+    assert(std::string(messages.back().text) == "new");
 }
 
-static void testParsesListing() {
-    assert(parse("\r\nOK\r\n").empty());
-    auto messages = parse(
-        "\r\n+CMGL: 1,\"REC UNREAD\",\"+31612345678\",\"\",\"25/10/22,16:18:10+32\"\r\nHello there\r\n"
-        "+CMGL: 2,\"REC READ\",\"+31698765432\",\"\",\"25/10/22,16:19:10+32\"\r\nOK\r\n"
-        "+CMGL: 3,\"STO SENT\",\"+31600000000\",\"\"\r\nnot received\r\n"
-        "+CMGL: 4,\"REC UNREAD\",\"BANK\",\"\",\"25/10/22,16:20:10+32\"\r\nline one\r\nline two\r\n\r\nOK\r\n");
-    assert(messages.size() == 3);
-    assert(messages[0].index == 1 && std::string(messages[0].number) == "+31612345678");
-    assert(std::string(messages[0].text) == "Hello there");
-    assert(std::string(messages[1].text) == "OK"); // a message that says OK isn't the end of the listing
-    assert(messages[2].index == 4 && std::string(messages[2].number) == "BANK");
-    assert(std::string(messages[2].text) == "line one\nline two");
-    assert(messages[0].fingerprint != messages[2].fingerprint);
+static void testJournalRestoresAdjacentRecords() {
+    const std::string directory = makeDirectory("sms-history-test-journal");
+    const std::string journalPath = directory + "/" + JOURNAL_FILE;
+    std::remove(journalPath.c_str());
+    History history;
+    history.configure(directory.c_str());
+    assert(history.append("+31600000000", "one", A7682E_MESSAGE_UNREAD, 1, false, nullptr, nullptr));
+    assert(history.append("+31600000000", "two", A7682E_MESSAGE_UNREAD, 2, false, nullptr, nullptr));
+    const std::string path = directory + "/c_+31600000000.bin";
+    FILE* file = std::fopen(path.c_str(), "rb");
+    assert(file != nullptr);
+    std::vector<uint8_t> original(2 * RECORD_SIZE);
+    assert(std::fread(original.data(), 1, original.size(), file) == original.size());
+    assert(std::fclose(file) == 0);
+
+    JournalHeader header {};
+    header.magic = JOURNAL_MAGIC;
+    header.prepared = 1;
+    header.originalSize = static_cast<uint32_t>(original.size());
+    header.length = header.originalSize;
+    std::snprintf(header.file, sizeof(header.file), "%s", "c_+31600000000.bin");
+    uint32_t hash = hashBytes(2166136261U, &header.magic, sizeof(header.magic));
+    hash = hashBytes(hash, &header.offset, sizeof(header.offset));
+    hash = hashBytes(hash, &header.length, sizeof(header.length));
+    hash = hashBytes(hash, &header.originalSize, sizeof(header.originalSize));
+    hash = hashBytes(hash, header.file, sizeof(header.file));
+    header.checksum = hashBytes(hash, original.data(), original.size());
+    FILE* journal = std::fopen(journalPath.c_str(), "wb");
+    assert(journal != nullptr);
+    assert(std::fwrite(&header, sizeof(header), 1, journal) == 1);
+    assert(std::fwrite(original.data(), 1, original.size(), journal) == original.size());
+    assert(std::fclose(journal) == 0);
+    file = std::fopen(path.c_str(), "r+b");
+    assert(file != nullptr);
+    assert(std::fseek(file, 40, SEEK_SET) == 0);
+    for (size_t i = 0; i < RECORD_SIZE; ++i) assert(std::fputc('X', file) != EOF);
+    assert(std::fclose(file) == 0);
+
+    History recovered;
+    recovered.configure(directory.c_str());
+    assert(recovered.recoverJournal());
+    assert(recovered.indexFile("c_+31600000000.bin", false));
+    const auto messages = load(recovered, "+31600000000");
+    assert(messages.size() == 2);
+    assert(std::string(messages[0].text) == "one" && std::string(messages[1].text) == "two");
+
+    header.prepared = 0;
+    journal = std::fopen(journalPath.c_str(), "wb");
+    assert(journal != nullptr);
+    assert(std::fwrite(&header, sizeof(header), 1, journal) == 1);
+    assert(std::fclose(journal) == 0);
+    assert(recovered.recoverJournal());
+    header.prepared = 1;
+    header.checksum ^= 1;
+    journal = std::fopen(journalPath.c_str(), "wb");
+    assert(journal != nullptr);
+    assert(std::fwrite(&header, sizeof(header), 1, journal) == 1);
+    assert(std::fwrite(original.data(), 1, original.size(), journal) == original.size());
+    assert(std::fclose(journal) == 0);
+    assert(!recovered.recoverJournal());
+    assert(std::remove(journalPath.c_str()) == 0);
 }
 
-static void testTruncatedListingSkipsLastMessage() {
-    auto messages = parse(
-        "+CMGL: 1,\"REC UNREAD\",\"+31612345678\",\"\",\"t\"\r\nfirst\r\n"
-        "+CMGL: 2,\"REC UNREAD\",\"+31612345678\",\"\",\"t\"\r\nsecond is cut o", true);
-    assert(messages.size() == 1 && messages[0].index == 1);
-    std::string unterminated = "+CMGL: 1,\"REC UNREAD\",\"+31612345678\",\"\",\"t\"\r\nhello\r\n";
-    assert(!a7682e_inbox::parseListing(unterminated.data(), false, [](const a7682e_inbox::IncomingSms&) { return true; }));
+static std::string formatPdu(const std::vector<uint8_t>& pdu) {
+    const char* hex = "0123456789ABCDEF";
+    std::string response = "\r\n+CMGR: 0,," + std::to_string(pdu.size() - 1) + "\r\n";
+    for (uint8_t byte : pdu) {
+        response += hex[byte >> 4];
+        response += hex[byte & 15];
+    }
+    return response + "\r\n\r\nOK\r\n";
+}
+
+static std::string pduResponse(const std::string& body, bool gsm7 = false) {
+    std::vector<uint8_t> pdu = { 0, 0, 4, 0x91, 0x21, 0x43, 0, static_cast<uint8_t>(gsm7 ? 0 : 4),
+                                 0x52, 0x01, 0x01, 0, 0, 0, 0, static_cast<uint8_t>(body.size()) };
+    if (gsm7) {
+        std::vector<uint8_t> packed((body.size() * 7 + 7) / 8, 0);
+        for (size_t i = 0; i < body.size(); ++i) {
+            const size_t bit = i * 7;
+            packed[bit / 8] |= static_cast<uint8_t>(body[i] << (bit % 8));
+            if (bit % 8 > 1 && bit / 8 + 1 < packed.size()) {
+                packed[bit / 8 + 1] |= static_cast<uint8_t>(body[i] >> (8 - bit % 8));
+            }
+        }
+        pdu.insert(pdu.end(), packed.begin(), packed.end());
+    } else {
+        pdu.insert(pdu.end(), body.begin(), body.end());
+    }
+    return formatPdu(pdu);
+}
+
+static void testIndexedPduParsing() {
+    const std::string body = "first\n+CMGL: 99,\"REC UNREAD\",\"999\"\nlast";
+    const std::string response = pduResponse(body);
+    a7682e_inbox::IncomingSms sms {};
+    assert(a7682e_inbox::parseRead(response.c_str(), 4, sms) == a7682e_inbox::ReadResult::Received);
+    assert(sms.index == 4 && std::string(sms.number) == "+1234" && std::string(sms.text) == body);
+    a7682e_inbox::IncomingSms other {};
+    assert(a7682e_inbox::parseRead(response.c_str(), 5, other) == a7682e_inbox::ReadResult::Received);
+    assert(sms.fingerprint != other.fingerprint);
+    const std::string gsm = pduResponse("Hello world", true);
+    assert(a7682e_inbox::parseRead(gsm.c_str(), 1, sms) == a7682e_inbox::ReadResult::Received);
+    assert(std::string(sms.text) == "Hello world");
+    const std::string ucs = formatPdu({ 0, 0, 4, 0x91, 0x21, 0x43, 0, 8,
+                                        0x52, 0x01, 0x01, 0, 0, 0, 0, 6, 0, 'A', 0x20, 0xac, 0, 'B' });
+    assert(a7682e_inbox::parseRead(ucs.c_str(), 1, sms) == a7682e_inbox::ReadResult::Received);
+    assert(std::string(sms.text) == "A?B");
+    const std::string udh = formatPdu({ 0, 0x40, 4, 0x91, 0x21, 0x43, 0, 0,
+                                        0x52, 0x01, 0x01, 0, 0, 0, 0, 8,
+                                        5, 0, 3, 42, 2, 1, 0x82 });
+    assert(a7682e_inbox::parseRead(udh.c_str(), 1, sms) == a7682e_inbox::ReadResult::Received);
+    assert(std::string(sms.text) == "A");
+    const std::string truncated = response.substr(0, response.size() - 8);
+    assert(a7682e_inbox::parseRead(truncated.c_str(), 4, sms) == a7682e_inbox::ReadResult::Invalid);
+    assert(a7682e_inbox::parseRead("\r\n+CMGR: 3,,0\r\n00\r\nOK\r\n", 1, sms) ==
+           a7682e_inbox::ReadResult::Other);
+    unsigned capacity = 0;
+    assert(a7682e_inbox::parseStorageCapacity("\r\n+CPMS: \"SM\",2,50,\"SM\",2,50,\"SM\",2,50\r\nOK\r\n", capacity));
+    assert(capacity == 50);
+    assert(!a7682e_inbox::parseStorageCapacity("+CPMS: \"SM\",x,50", capacity));
+}
+
+static void testPendingIdentityRetiredAfterDelete() {
+    const std::string directory = makeDirectory("sms-history-test-pending");
+    History history;
+    history.configure(directory.c_str());
+    bool duplicate = false;
+    uint32_t first = 0;
+    const uint8_t identity[] = { 1, 2, 3 };
+    const uint8_t different[] = { 1, 2, 4 };
+    assert(history.append("+31600000000", "same", A7682E_MESSAGE_UNREAD, 77, true, &first, &duplicate, true,
+                          identity, sizeof(identity)));
+    assert(!duplicate);
+    History reloaded;
+    reloaded.configure(directory.c_str());
+    uint32_t retry = 0;
+    assert(reloaded.append("+31600000000", "same", A7682E_MESSAGE_UNREAD, 77, true, &retry, &duplicate, true,
+                           identity, sizeof(identity)));
+    assert(duplicate && retry == first);
+    uint32_t differentId = 0;
+    assert(reloaded.append("+31600000000", "same", A7682E_MESSAGE_UNREAD, 77, true, &differentId, &duplicate, true,
+                           different, sizeof(different)));
+    assert(!duplicate && differentId != first);
+    assert(reloaded.finishIncoming("+31600000000", first));
+    assert(reloaded.append("+31600000000", "same", A7682E_MESSAGE_UNREAD, 77, true, &retry, &duplicate, true,
+                           identity, sizeof(identity)));
+    assert(!duplicate && retry != first);
+    assert(load(reloaded, "+31600000000").size() == 3);
+}
+
+static void testPendingConversationsCannotBeEvicted() {
+    const std::string directory = makeDirectory("sms-history-test-pending-capacity");
+    for (size_t i = 0; i <= MAX_CONVERSATIONS; ++i) {
+        const std::string file = directory + "/c_" + std::to_string(1000 + i) + ".bin";
+        std::remove(file.c_str());
+        std::remove((file + ".pdu").c_str());
+    }
+    std::remove((directory + "/c_9999.bin").c_str());
+    std::remove((directory + "/c_9999.bin.pdu").c_str());
+    History history;
+    history.configure(directory.c_str());
+    const uint8_t identity[] = { 1 };
+    uint32_t first = 0;
+    for (size_t i = 0; i < MAX_CONVERSATIONS; ++i) {
+        const std::string number = std::to_string(1000 + i);
+        uint32_t id = 0;
+        assert(history.append(number.c_str(), "pending", A7682E_MESSAGE_UNREAD, i, true, &id, nullptr, true,
+                              identity, sizeof(identity)));
+        if (i == 0) first = id;
+    }
+    assert(!history.append("9999", "new", A7682E_MESSAGE_UNREAD, 1, false, nullptr, nullptr));
+    assert(history.finishIncoming("1000", first));
+    assert(history.append("9999", "new", A7682E_MESSAGE_UNREAD, 1, false, nullptr, nullptr));
+    assert(history.identityOf("1000") == 0);
 }
 
 int main() {
@@ -180,7 +378,11 @@ int main() {
     testConversationsAreSeparateAndOrdered();
     testStatesAndUnreadAreStored();
     testDuplicateReceivedMessagesAreIgnored();
+    testOpenErrorIsNotMissingConversation();
     testDamagedSlotIsSkippedAndReused();
-    testParsesListing();
-    testTruncatedListingSkipsLastMessage();
+    testInterruptedAppendPreservesRetainedMessages();
+    testJournalRestoresAdjacentRecords();
+    testIndexedPduParsing();
+    testPendingIdentityRetiredAfterDelete();
+    testPendingConversationsCannotBeEvicted();
 }

@@ -15,8 +15,9 @@ notifications, so they work while the app is closed.
   with `*` for unread ones. A conversation opens as message bubbles with a
   composer; sending from the New SMS page opens the conversation.
 - Sent messages are saved when the worker takes them from the send queue
-  (sending, sent or failed). Received messages are listed from the modem about
-  every 10 seconds, saved, and only then deleted from the SIM; a notification
+  (sending, sent or failed). Received messages are scanned in bounded modem
+  slot batches about every 10 seconds, saved, and only then deleted from the modem's preferred
+  read/delete storage; a notification
   is posted and tapping it opens the conversation.
 - Conversations are saved in the app data directory and survive reboots: one
   ring file per conversation holds at most **200 messages** (the oldest is
@@ -25,7 +26,7 @@ notifications, so they work while the app is closed.
   hands it to the UI through a mutex-protected generation; the list reads
   memory only.
 - Limitations are in the app README: exact-number matching, ASCII text only,
-  sending messages become "Not sent" after a restart, no replies to
+  sending messages have an unknown outcome after a restart, no replies to
   alphanumeric senders, and no hardware validation yet.
 
 ```mermaid
@@ -61,9 +62,11 @@ flowchart TD
         W1[Queue outgoing messages] --> W2["AT+CMGS, wait for result"]
         W3[Wait 10 seconds] --> W9{New SMS on modem?}
         W9 -- No --> W3
-        W9 -- Yes --> W4[Read and parse new SMS, delete from SIM]
+        W9 -- Yes --> W4[Read and parse one modem slot in PDU mode]
         W4 --> W5[Persist to storage]
-        W5 --> W3
+        W5 -- Success --> W12[Delete from preferred modem storage]
+        W5 -- Failure: keep source copy --> W3
+        W12 --> W3
         W5 --> W10["Post notification with message preview and conversation ID<br/>&lt;notification/notification.h&gt;"]
         W10 --> W11[User taps notification]
         W2 --> W8[Persist to storage]

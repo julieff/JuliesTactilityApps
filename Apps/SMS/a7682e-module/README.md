@@ -10,8 +10,10 @@ On start, it powers the modem, opens the UART at 115200 baud, waits for `AT`,
 then configures echo, SIM readiness, signal/registration queries, text mode and
 new-message indications. `a7682e_send_sms()` queues messages for a worker to
 send with `AT+CMGS`. The queue is capped at four 160-character messages from
-the driver's supported single-septet ASCII set. A failed send remains at the
-queue head and is retried until success. The queue is volatile across
+the driver's supported single-septet ASCII set, including the active message.
+Rejected or unsubmitted messages are retried. If the modem's acknowledgement
+is lost after submission, the outcome is unknown and the message is not
+automatically retried. The queue is volatile across
 module/device restart.
 
 The same worker, about every ten seconds while idle (a send or retry can delay
@@ -19,23 +21,40 @@ it):
 
 - polls `AT+CSQ` and publishes low (RSSI 0-10), medium (11-20), high (21-31),
   or unavailable (including RSSI 99 or a failed query);
-- lists the modem's messages with `AT+CMGL="ALL"`, saves each received one,
-  and only then deletes it with `AT+CMGD`. A message that says "OK" itself
-  doesn't end the listing, since only the last line does. A message that can't
-  be saved stays on the SIM, and a message that was saved but not deleted is
-  recognised as a duplicate and not stored or notified again;
+- queries the preferred read/delete storage with `AT+CPMS?` and scans its
+  slots with `AT+CMGR` in PDU mode. It saves each received message and only
+  then deletes that slot with `AT+CMGD`. Initialization does not select SIM
+  storage. Scanning is limited to eight slots or 1.5 seconds per poll, apart
+  from an individual command's timeout; the next poll resumes at the next
+  slot. Failed deletions do not prevent later slots from being scanned;
 - posts a notification for each new message, whose action starts the SMS app
   on that conversation. Notifications are dismissed when the module stops.
 
 Conversations are stored by `History.h` in
-`<data>/appdata/julieff.sms/conversations`, one file per conversation, as a
-ring of 200 fixed-size slots: a new message overwrites the oldest one, nothing
-is moved or rewritten, and a checksum per slot means an interrupted write can
-only lose the slot that was being overwritten. Message states (unread, read,
-sending, sent, failed) are changed with a one-byte write. Sending messages
-found when the module starts are marked failed. At most 32 conversations are
+`<data>/appdata/julieff.sms/conversations`, one ring file per conversation,
+with 200 visible messages and one spare slot. Incoming messages also have a
+sidecar containing their exact modem slot and PDU. History and identity writes
+use a synced undo journal of the affected file sectors; recovery runs
+before history is indexed. The modem copy is deleted only after the history
+and identity have been synced. This relies on the filesystem and storage
+honouring `fsync`; it cannot protect against failed or corrupted media.
+Message states (unread, read,
+sending, sent, failed, unknown) are changed with a one-byte write. Sending messages
+found when the module starts are marked unknown. At most 32 conversations are
 kept. The storage is read when the worker starts and retried until the file
 system is available.
+
+Received sender IDs containing characters other than ASCII letters, digits and
+`+` cannot be safely mapped to a history file and are left in modem storage.
+Unsupported or malformed PDUs are also left in modem storage. A failed
+deletion is retried using the stored exact identity. Once deletion is
+acknowledged, that identity is retired so a later identical message can be
+saved. If deletion succeeded but its acknowledgement was lost or the device
+restarted before retirement, an identical replacement in the same slot is
+indistinguishable from the original and is treated as a duplicate. Pending
+deletions are not evicted to make room for new conversations. A conversation
+whose oldest ring slot is still awaiting deletion can temporarily reject new
+messages until that deletion is resolved.
 
 The API (`a7682e/sms.h`) exports the conversations from memory (safe on the UI
 thread) and reads a conversation or marks it read with file I/O (don't call
@@ -45,6 +64,6 @@ This module is built as the `a7682e-module` binary and included in the SMS app
 package. Tactility starts package modules when the package is installed or
 loaded at boot.
 
-Host tests of the storage and the listing parser: from `Apps/SMS`, run
+Host tests of the storage and the PDU parser: from `Apps/SMS`, run
 `g++ -std=c++17 -I a7682e-module/include -I a7682e-module/main/Source tests/HistoryTests.cpp`
 and execute the result.

@@ -23,6 +23,7 @@ enum A7682eMessageState {
     A7682E_MESSAGE_SENDING = 2,
     A7682E_MESSAGE_SENT = 3,
     A7682E_MESSAGE_FAILED = 4,
+    A7682E_MESSAGE_UNKNOWN = 5,
 };
 
 static inline bool a7682e_message_is_outgoing(uint8_t state) {

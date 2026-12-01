@@ -1,11 +1,10 @@
 #pragma once
 
-// Parser for the text-mode answer of AT+CMGL="ALL". It only depends on the C library so it can be tested on a host.
-
 #include <a7682e/messages.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 
 namespace a7682e_inbox {
@@ -14,132 +13,201 @@ struct IncomingSms {
     int index;
     char number[A7682E_PHONE_NUMBER_MAX + 1];
     uint32_t fingerprint;
+    uint8_t identity[260];
+    size_t identityLength;
     char text[A7682E_MESSAGE_MAX + 1];
 };
 
 namespace detail {
 
-inline uint32_t hashLine(const char* text) {
-    uint32_t hash = 2166136261U;
-    for (; *text != '\0'; ++text) hash = (hash ^ static_cast<unsigned char>(*text)) * 16777619U;
-    return hash;
+inline int hexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
 }
 
-// Reads "text" at *cursor, then moves past the closing quote and a following comma
-inline bool readQuoted(const char** cursor, char* out, size_t capacity) {
-    const char* p = *cursor;
-    while (*p == ' ') ++p;
-    if (*p != '"') return false;
-    ++p;
-    size_t length = 0;
-    while (*p != '\0' && *p != '"') {
-        if (length + 1 < capacity) out[length++] = *p;
-        ++p;
+inline unsigned septet(const uint8_t* data, size_t length, size_t bit) {
+    const size_t byte = bit / 8;
+    unsigned value = data[byte] >> (bit % 8);
+    if (bit % 8 > 1 && byte + 1 < length) value |= static_cast<unsigned>(data[byte + 1]) << (8 - bit % 8);
+    return value & 0x7f;
+}
+
+inline char gsmCharacter(unsigned value, bool extended) {
+    if (extended) {
+        switch (value) {
+            case 0x14: return '^';
+            case 0x28: return '{';
+            case 0x29: return '}';
+            case 0x2f: return '\\';
+            case 0x3c: return '[';
+            case 0x3d: return '~';
+            case 0x3e: return ']';
+            case 0x40: return '|';
+            default: return '?';
+        }
     }
-    if (*p != '"') return false;
-    out[length] = '\0';
-    ++p;
-    if (*p == ',') ++p;
-    *cursor = p;
+    if (value == 0) return '@';
+    if (value == 2) return '$';
+    if (value == 10) return '\n';
+    if (value == 13) return '\r';
+    if (value >= 0x20 && value <= 0x7a && value != 0x24 && value != 0x40 &&
+        value != 0x5b && value != 0x5c && value != 0x5d && value != 0x5e &&
+        value != 0x5f && value != 0x60) return static_cast<char>(value);
+    if (value == 0x11) return '_';
+    return '?';
+}
+
+inline bool decodePdu(const uint8_t* pdu, size_t size, IncomingSms& sms) {
+    if (size < 2) return false;
+    size_t pos = 1 + pdu[0];
+    if (pos + 3 > size) return false;
+    const uint8_t flags = pdu[pos++];
+    if ((flags & 3) != 0) return false;
+    const size_t addressLength = pdu[pos++];
+    const uint8_t addressType = pdu[pos++];
+    const size_t addressBytes = (addressLength + 1) / 2;
+    if (addressBytes > size - pos) return false;
+    size_t numberLength = 0;
+    if ((addressType & 0x70) == 0x50) {
+        const size_t count = addressLength * 4 / 7;
+        if (count > A7682E_PHONE_NUMBER_MAX) return false;
+        for (size_t i = 0; i < count; ++i) {
+            sms.number[numberLength++] = gsmCharacter(septet(pdu + pos, addressBytes, i * 7), false);
+        }
+    } else {
+        if ((addressType & 0x70) == 0x10) sms.number[numberLength++] = '+';
+        if (numberLength + addressLength > A7682E_PHONE_NUMBER_MAX) return false;
+        for (size_t i = 0; i < addressLength; ++i) {
+            const unsigned digit = (pdu[pos + i / 2] >> ((i % 2) * 4)) & 15;
+            if (digit > 9) return false;
+            sms.number[numberLength++] = static_cast<char>('0' + digit);
+        }
+    }
+    sms.number[numberLength] = '\0';
+    if (numberLength == 0) return false;
+    pos += addressBytes;
+    if (size - pos < 10) return false;
+    ++pos; // protocol identifier
+    const uint8_t dcs = pdu[pos++];
+    pos += 7; // service-centre timestamp
+    const size_t userLength = pdu[pos++];
+    unsigned encoding = 0;
+    if ((dcs & 0xc0) == 0) {
+        if (dcs & 0x20) return false;
+        encoding = (dcs >> 2) & 3;
+    } else if ((dcs & 0xf0) == 0xf0) {
+        encoding = (dcs & 4) ? 1 : 0;
+    } else if ((dcs & 0xf0) == 0xe0) {
+        encoding = 2;
+    } else if ((dcs & 0xf0) != 0xc0 && (dcs & 0xf0) != 0xd0) {
+        return false;
+    }
+    if (encoding == 3) return false;
+    const size_t bytes = encoding == 0 ? (userLength * 7 + 7) / 8 : userLength;
+    if (bytes != size - pos) return false;
+    size_t headerBytes = 0;
+    if (flags & 0x40) {
+        if (bytes == 0) return false;
+        headerBytes = static_cast<size_t>(pdu[pos]) + 1;
+        if (headerBytes > bytes) return false;
+    }
+    size_t out = 0;
+    if (encoding == 0) {
+        const size_t headerSeptets = (headerBytes * 8 + 6) / 7;
+        if (headerSeptets > userLength) return false;
+        bool extended = false;
+        for (size_t i = headerSeptets; i < userLength && out < A7682E_MESSAGE_MAX; ++i) {
+            const unsigned value = septet(pdu + pos, bytes, i * 7);
+            if (!extended && value == 0x1b) {
+                extended = true;
+                continue;
+            }
+            sms.text[out++] = gsmCharacter(value, extended);
+            extended = false;
+        }
+        if (extended && out < A7682E_MESSAGE_MAX) sms.text[out++] = '?';
+    } else {
+        const size_t stride = encoding == 2 ? 2 : 1;
+        if ((bytes - headerBytes) % stride != 0) return false;
+        for (size_t i = headerBytes; i < bytes && out < A7682E_MESSAGE_MAX; i += stride) {
+            const unsigned value = stride == 2 ? (static_cast<unsigned>(pdu[pos + i]) << 8) | pdu[pos + i + 1] :
+                                                pdu[pos + i];
+            sms.text[out++] = (value >= 0x20 && value <= 0x7e) || value == '\n' || value == '\r' ?
+                              static_cast<char>(value) : '?';
+        }
+    }
+    sms.text[out] = '\0';
+    if (out == 0) std::strcpy(sms.text, "(empty message)");
     return true;
-}
-
-inline void sanitizeNumber(char* number) {
-    for (char* p = number; *p != '\0'; ++p) {
-        if (*p < 0x21 || *p > 0x7E) *p = '_';
-    }
-}
-
-struct Current {
-    bool active = false;
-    IncomingSms sms {};
-    size_t length = 0;
-    bool hasBodyLine = false;
-};
-
-inline bool parseHeader(const char* line, Current& current) {
-    const char* p = line + 6; // after "+CMGL:"
-    char* end = nullptr;
-    const long index = std::strtol(p, &end, 10);
-    if (end == p || *end != ',') return false;
-    p = end + 1;
-    char status[24];
-    if (!readQuoted(&p, status, sizeof(status))) return false;
-    if (std::strcmp(status, "REC UNREAD") != 0 && std::strcmp(status, "REC READ") != 0) return false;
-    if (!readQuoted(&p, current.sms.number, sizeof(current.sms.number))) return false;
-    sanitizeNumber(current.sms.number);
-    if (current.sms.number[0] == '\0') std::strcpy(current.sms.number, "unknown");
-    current.sms.index = static_cast<int>(index);
-    current.sms.fingerprint = hashLine(p);
-    return true;
-}
-
-inline void appendBodyLine(Current& current, const char* line) {
-    if (current.hasBodyLine && current.length < A7682E_MESSAGE_MAX) current.sms.text[current.length++] = '\n';
-    current.hasBodyLine = true;
-    for (; *line != '\0' && current.length < A7682E_MESSAGE_MAX; ++line) {
-        const unsigned char c = static_cast<unsigned char>(*line);
-        current.sms.text[current.length++] = (c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : '?';
-    }
-    current.sms.text[current.length] = '\0';
 }
 
 } // namespace detail
 
-/**
- * Calls @a onMessage(const IncomingSms&) for every complete received message of the answer.
- * The buffer is modified.
- * @param truncated the answer was cut off, so the last message may be incomplete and is skipped
- * @return false when the answer isn't a complete listing, or onMessage returned false
- */
-template<typename Handler>
-bool parseListing(char* buffer, bool truncated, Handler&& onMessage) {
-    size_t length = std::strlen(buffer);
-    auto trim = [&]() {
-        while (length > 0 && (buffer[length - 1] == '\r' || buffer[length - 1] == '\n' ||
-                              buffer[length - 1] == ' ')) {
-            buffer[--length] = '\0';
-        }
-    };
-    trim();
-    if (!truncated) {
-        // Only the last line ends the listing: a message may say "OK" itself
-        size_t start = length;
-        while (start > 0 && buffer[start - 1] != '\n') --start;
-        if (std::strcmp(buffer + start, "OK") != 0) return false;
-        length = start;
-        buffer[length] = '\0';
-        trim();
+enum class ReadResult { Received, Other, Invalid };
+
+// AT+CMGR is issued for one known slot in PDU mode; the PDU line is hexadecimal,
+// so message text cannot impersonate a modem header or terminal result.
+inline ReadResult parseRead(const char* response, int index, IncomingSms& sms) {
+    while (*response == '\r' || *response == '\n') ++response;
+    if (std::strncmp(response, "+CMGR:", 6) != 0) return ReadResult::Invalid;
+    const char* p = response + 6;
+    char* end = nullptr;
+    const long status = std::strtol(p, &end, 10);
+    if (end == p || *end != ',') return ReadResult::Invalid;
+    if (status != 0 && status != 1) return ReadResult::Other;
+    const char* lineEnd = std::strchr(end, '\n');
+    if (lineEnd == nullptr) return ReadResult::Invalid;
+    const char* lastComma = end;
+    for (const char* q = end; q < lineEnd; ++q) if (*q == ',') lastComma = q;
+    if (lastComma + 1 == lineEnd || lastComma[1] < '0' || lastComma[1] > '9') return ReadResult::Invalid;
+    const unsigned long tpduLength = std::strtoul(lastComma + 1, &end, 10);
+    if (end != lineEnd && !(end + 1 == lineEnd && *end == '\r')) return ReadResult::Invalid;
+    p = lineEnd + 1;
+    uint8_t pdu[256];
+    size_t count = 0;
+    uint32_t hash = (2166136261U ^ static_cast<uint32_t>(index)) * 16777619U;
+    while (*p != '\0' && *p != '\r' && *p != '\n') {
+        const int hi = detail::hexDigit(*p++);
+        if (hi < 0 || *p == '\0') return ReadResult::Invalid;
+        const int lo = detail::hexDigit(*p++);
+        if (lo < 0 || count == sizeof(pdu)) return ReadResult::Invalid;
+        const uint8_t byte = static_cast<uint8_t>((hi << 4) | lo);
+        pdu[count++] = byte;
+        hash = (hash ^ byte) * 16777619U;
     }
-
-    detail::Current current;
-    bool ok = true;
-    auto emit = [&]() {
-        if (!current.active) return;
-        if (current.length == 0) std::strcpy(current.sms.text, "(empty message)");
-        if (!onMessage(static_cast<const IncomingSms&>(current.sms))) ok = false;
-        current = detail::Current {};
-    };
-
-    char* line = buffer;
-    while (*line != '\0' && ok) {
-        char* next = std::strchr(line, '\n');
-        if (next != nullptr) *next = '\0';
-        size_t lineLength = std::strlen(line);
-        if (lineLength > 0 && line[lineLength - 1] == '\r') line[--lineLength] = '\0';
-
-        if (std::strncmp(line, "+CMGL:", 6) == 0) {
-            emit();
-            current = detail::Current {};
-            current.active = detail::parseHeader(line, current);
-        } else if (current.active) {
-            detail::appendBodyLine(current, line);
-        }
-        if (next == nullptr) break;
-        line = next + 1;
+    while (*p == '\r' || *p == '\n') ++p;
+    if (std::strncmp(p, "OK", 2) != 0 || (p[2] != '\r' && p[2] != '\n' && p[2] != '\0')) {
+        return ReadResult::Invalid;
     }
-    if (!truncated) emit();
-    return ok;
+    if (count == 0 || pdu[0] + 1U > count || count - pdu[0] - 1 != tpduLength) return ReadResult::Invalid;
+    sms = IncomingSms {};
+    sms.index = index;
+    sms.fingerprint = hash;
+    const uint32_t slot = static_cast<uint32_t>(index);
+    for (size_t i = 0; i < 4; ++i) sms.identity[i] = static_cast<uint8_t>(slot >> (i * 8));
+    std::memcpy(sms.identity + 4, pdu, count);
+    sms.identityLength = count + 4;
+    return detail::decodePdu(pdu, count, sms) ? ReadResult::Received : ReadResult::Invalid;
+}
+
+inline bool parseStorageCapacity(const char* response, unsigned& capacity) {
+    const char* p = std::strstr(response, "+CPMS:");
+    if (p == nullptr) return false;
+    p = std::strchr(p, '"');
+    if (p == nullptr || (p = std::strchr(p + 1, '"')) == nullptr) return false;
+    if (*++p != ',') return false;
+    char* end = nullptr;
+    if (p[1] < '0' || p[1] > '9') return false;
+    const unsigned long used = std::strtoul(p + 1, &end, 10);
+    if (end == p + 1 || *end != ',') return false;
+    const char* totalStart = end + 1;
+    if (*totalStart < '0' || *totalStart > '9') return false;
+    const unsigned long total = std::strtoul(totalStart, &end, 10);
+    if (*end != ',' || total > 65535 || used > total) return false;
+    capacity = static_cast<unsigned>(total);
+    return true;
 }
 
 } // namespace a7682e_inbox

@@ -37,6 +37,10 @@ constexpr char OPEN_ARGUMENT_PREFIX[] = "open:";
 enum class Page { Conversations, Thread, Compose };
 
 struct AppContext {
+    struct ReplyDraft {
+        char number[A7682E_PHONE_NUMBER_MAX + 1] {};
+        char message[A7682E_MESSAGE_MAX + 1] {};
+    };
     AppInstanceId appId = 0;
     TaskEventGroup events {};
     uint32_t wakeBit = 0;
@@ -45,7 +49,8 @@ struct AppContext {
     char status[160] {};
     // Drafts live here, as windows are destroyed and rebuilt
     char phoneNumber[A7682E_PHONE_NUMBER_MAX + 1] {};
-    char message[A7682E_MESSAGE_MAX + 1] {};
+    char newMessage[A7682E_MESSAGE_MAX + 1] {};
+    std::vector<ReplyDraft> replyDrafts;
     char sendResult[96] {};
     std::atomic<Page> page { Page::Conversations };
 
@@ -72,11 +77,25 @@ struct AppContext {
     lv_timer_t* pageTimer = nullptr;
     uint32_t shownRevision = 0;
     uint32_t shownGeneration = 0;
+    bool threadFirstRender = true;
     A7682eConversation shownConversations[A7682E_HISTORY_CONVERSATIONS] {};
     size_t shownCount = 0;
 };
 
 void createWidgets(lv_obj_t* parent, void* userData);
+
+char* replyDraft(AppContext* context) {
+    for (auto& draft : context->replyDrafts) {
+        if (strcmp(draft.number, context->threadNumber) == 0) return draft.message;
+    }
+    if (context->replyDrafts.size() >= A7682E_HISTORY_CONVERSATIONS) {
+        context->replyDrafts.erase(context->replyDrafts.begin());
+    }
+    context->replyDrafts.emplace_back();
+    auto& draft = context->replyDrafts.back();
+    snprintf(draft.number, sizeof(draft.number), "%s", context->threadNumber);
+    return draft.message;
+}
 
 void findModem(AppContext* context) {
     Device* modem = nullptr;
@@ -152,7 +171,6 @@ void openThread(AppContext* context, const char* number) {
         context->threadLoadFailed = false;
         context->messagesGeneration++;
     }
-    context->message[0] = '\0';
     context->sendResult[0] = '\0';
     showPage(context, Page::Thread);
     wakeAppTask(context);
@@ -292,7 +310,8 @@ void addBubble(lv_obj_t* box, const A7682eMessage& message) {
     lv_label_set_text(text, message.text);
 
     const char* note = message.state == A7682E_MESSAGE_SENDING ? "Sending..." :
-                       message.state == A7682E_MESSAGE_FAILED ? "Not sent" : nullptr;
+                       message.state == A7682E_MESSAGE_FAILED ? "Not sent" :
+                       message.state == A7682E_MESSAGE_UNKNOWN ? "Send outcome unknown" : nullptr;
     if (note != nullptr) {
         lv_obj_t* noteLabel = lv_label_create(bubble);
         lv_obj_set_style_text_font(noteLabel, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);
@@ -303,6 +322,8 @@ void addBubble(lv_obj_t* box, const A7682eMessage& message) {
 // Shows the messages that the app task loaded
 void refreshThread(AppContext* context) {
     if (context->threadBox == nullptr) return;
+    const bool scrollToBottom = context->threadFirstRender || lv_obj_get_scroll_bottom(context->threadBox) <= 0;
+    const int32_t scrollY = lv_obj_get_scroll_y(context->threadBox);
     {
         std::lock_guard lock(context->threadMutex);
         if (context->messagesGeneration == context->shownGeneration) return;
@@ -320,7 +341,8 @@ void refreshThread(AppContext* context) {
         }
     }
     lv_obj_update_layout(context->threadBox);
-    lv_obj_scroll_to_y(context->threadBox, LV_COORD_MAX, LV_ANIM_OFF);
+    lv_obj_scroll_to_y(context->threadBox, scrollToBottom ? LV_COORD_MAX : scrollY, LV_ANIM_OFF);
+    context->threadFirstRender = false;
 }
 
 void refreshUi(lv_timer_t* timer) {
@@ -410,8 +432,8 @@ void onInputChanged(lv_event_t* event) {
         snprintf(context->phoneNumber, sizeof(context->phoneNumber), "%s",
                  lv_textarea_get_text(field));
     } else if (field == context->messageField) {
-        snprintf(context->message, sizeof(context->message), "%s",
-                 lv_textarea_get_text(field));
+        char* message = context->page.load() == Page::Compose ? context->newMessage : replyDraft(context);
+        snprintf(message, A7682E_MESSAGE_MAX + 1, "%s", lv_textarea_get_text(field));
     }
     context->sendResult[0] = '\0';
     if (context->sendStatus != nullptr) lv_label_set_text(context->sendStatus, "");
@@ -442,18 +464,19 @@ void onSend(lv_event_t* event) {
         std::lock_guard lock(context->threadMutex);
         snprintf(number, sizeof(number), "%s", context->threadNumber);
     }
-    snprintf(context->message, sizeof(context->message), "%s",
+    char* message = newConversation ? context->newMessage : replyDraft(context);
+    snprintf(message, A7682E_MESSAGE_MAX + 1, "%s",
              lv_textarea_get_text(context->messageField));
 
-    const error_t error = context->modemApi->send_sms(context->modem, number, context->message);
+    const error_t error = context->modemApi->send_sms(context->modem, number, message);
     if (error != ERROR_NONE) {
         snprintf(context->sendResult, sizeof(context->sendResult), "%s", describeSendError(error));
         lv_label_set_text(context->sendStatus, context->sendResult);
         return;
     }
 
-    context->phoneNumber[0] = '\0';
-    context->message[0] = '\0';
+    if (newConversation) context->phoneNumber[0] = '\0';
+    message[0] = '\0';
     context->sendResult[0] = '\0';
     if (newConversation) {
         openThread(context, number);
@@ -509,6 +532,7 @@ void createThreadPage(lv_obj_t* parent, AppContext* context) {
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBack, context);
 
     context->threadBox = createContent(parent);
+    context->threadFirstRender = true;
     lv_obj_set_style_pad_row(context->threadBox, LV_DPX(6), LV_STATE_DEFAULT);
 
     if (context->modem == nullptr) {
@@ -537,7 +561,7 @@ void createThreadPage(lv_obj_t* parent, AppContext* context) {
     lv_textarea_set_one_line(context->messageField, true);
     lv_textarea_set_max_length(context->messageField, A7682E_MESSAGE_MAX);
     lv_textarea_set_placeholder_text(context->messageField, "Message");
-    lv_textarea_set_text(context->messageField, context->message);
+    lv_textarea_set_text(context->messageField, replyDraft(context));
     lv_obj_add_event_cb(context->messageField, onInputChanged, LV_EVENT_VALUE_CHANGED, context);
     lv_obj_add_event_cb(context->messageField, onSend, LV_EVENT_READY, context);
 
@@ -580,7 +604,7 @@ void createComposePage(lv_obj_t* parent, AppContext* context) {
     lv_textarea_set_max_length(context->messageField, A7682E_MESSAGE_MAX);
     lv_textarea_set_placeholder_text(context->messageField,
                                      "Message (160 supported ASCII characters max)");
-    lv_textarea_set_text(context->messageField, context->message);
+    lv_textarea_set_text(context->messageField, context->newMessage);
     lv_obj_add_event_cb(context->messageField, onInputChanged, LV_EVENT_VALUE_CHANGED, context);
 
     lv_obj_t* sendButton = lv_button_create(content);
@@ -661,18 +685,32 @@ void serviceThread(AppContext* context, std::vector<A7682eMessage>& buffer, uint
         std::lock_guard lock(context->threadMutex);
         // Another conversation was opened meanwhile and stays marked as to be loaded
         if (strcmp(number, context->threadNumber) != 0) return;
+        bool changed = context->threadLoadFailed != (error != ERROR_NONE);
         if (error == ERROR_NONE) {
-            context->messages.assign(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(count));
+            changed = changed || context->messages.size() != count;
+            if (!changed) {
+                for (size_t i = 0; i < count; ++i) {
+                    if (context->messages[i].id != buffer[i].id ||
+                        context->messages[i].state != buffer[i].state ||
+                        strcmp(context->messages[i].text, buffer[i].text) != 0) {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (changed) context->messages.assign(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(count));
+            context->threadDirty = false;
         } else {
+            changed = changed || !context->messages.empty();
             context->messages.clear();
+            context->threadDirty = true;
         }
         context->threadLoadFailed = error != ERROR_NONE;
-        context->threadDirty = false;
-        context->messagesGeneration++;
+        if (changed) context->messagesGeneration++;
     }
-    loadedRevision = status.history_revision;
 
     if (error != ERROR_NONE) return;
+    loadedRevision = status.history_revision;
     for (size_t i = 0; i < count; ++i) {
         if (buffer[i].state == A7682E_MESSAGE_UNREAD) {
             // This changes the revision, so the conversation is loaded again with its messages as read

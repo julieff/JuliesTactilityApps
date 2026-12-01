@@ -7,4 +7,4 @@
 - Document user-visible setup, dependencies, and limitations in the affected
   app's README. Validate changes with focused checks, respecting any request not
   to build or run tests.
-- To activate ESP-IDF run `source $IDF_PATH/export.ps1` in the terminal (Windows PowerShell) or `source $IDF_PATH/export.sh` in a Unix-like terminal before building or running any ESP-IDF projects.
+- Set `IDF_PATH` to the ESP-IDF installation directory first. To activate ESP-IDF, run `. "$env:IDF_PATH\export.ps1"` in Windows PowerShell or `source "$IDF_PATH/export.sh"` in a Unix-like terminal before building or running ESP-IDF projects.

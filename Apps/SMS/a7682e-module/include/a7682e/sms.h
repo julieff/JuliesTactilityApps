@@ -50,8 +50,9 @@ error_t a7682e_get_status(struct Device* device, struct A7682eStatus* out_status
 /**
  * Queue a plain-text SMS. Numbers may contain digits and one leading plus sign;
  * messages are limited to 160 characters from the supported single-septet
- * ASCII set. The queue is bounded and returns ERROR_RESOURCE when full. A
- * failed send stays at the head and is retried.
+ * ASCII set. At most four messages, including the active message, are accepted.
+ * Returns ERROR_RESOURCE when full. Rejected or unsubmitted messages are retried;
+ * an uncertain submission is recorded as unknown and is not retried.
  */
 error_t a7682e_send_sms(struct Device* device, const char* phone_number, const char* message);
 
