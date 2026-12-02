@@ -484,6 +484,90 @@ static void testActiveOutgoingRetentionAndMissingResult() {
     assert(history.hasMessage("1000", replacement, found) && found);
 }
 
+static void testTrimProtectsPendingAndQueuedMessages() {
+    const std::string directory = makeDirectory("sms-history-test-trim");
+    History history;
+    history.configure(directory.c_str());
+    const uint8_t identity[] = { 1, 0, 'S', 'M' };
+    uint32_t pending = 0;
+    assert(history.append("1000", "pending", A7682E_MESSAGE_UNREAD, 1, true,
+                          &pending, nullptr, true, identity, sizeof(identity)));
+    for (unsigned i = 0; i < 52; ++i) {
+        const auto text = std::to_string(i);
+        assert(history.append("1000", text.c_str(), A7682E_MESSAGE_READ, i, false, nullptr, nullptr));
+    }
+    assert(history.protectQueued("1000"));
+    assert(history.protectQueued("1000"));
+    bool removed = false, deferred = false;
+    assert(history.trimOne("1000", 50, removed, deferred));
+    assert(!removed && deferred);
+    history.unprotectQueued("1000");
+    assert(history.trimOne("1000", 50, removed, deferred));
+    assert(!removed && deferred);
+    history.unprotectQueued("1000");
+    for (unsigned i = 0; i < 3; ++i) {
+        assert(history.trimOne("1000", 50, removed, deferred) && removed);
+    }
+    assert(history.trimOne("1000", 50, removed, deferred) && !removed && !deferred);
+    const auto messages = load(history, "1000");
+    assert(messages.size() == 50);
+    assert(std::string(messages.front().text) == "pending");
+    assert(std::string(messages[1].text) == "3");
+    History reloaded;
+    reloaded.configure(directory.c_str());
+    assert(reloaded.indexFile("c_1000.bin", true));
+    assert(load(reloaded, "1000").size() == 50);
+    bool found = false;
+    assert(reloaded.hasMessage("1000", pending, found) && found);
+}
+
+static void testDeleteProtectsPendingAndQueuedMessages() {
+    const std::string directory = makeDirectory("sms-history-test-delete");
+    History history;
+    history.configure(directory.c_str());
+    const uint8_t identity[] = { 1, 0, 'S', 'M' };
+    uint32_t pending = 0;
+    assert(history.append("1000", "pending", A7682E_MESSAGE_UNREAD, 1, true,
+                          &pending, nullptr, true, identity, sizeof(identity)));
+    assert(history.append("1000", "sent", A7682E_MESSAGE_SENT, 0, false, nullptr, nullptr));
+    bool protectedResult = false;
+    assert(history.deletionProtected("1000", protectedResult) && protectedResult);
+    assert(history.deleteOne("1000") == History::DeleteResult::Protected);
+    assert(history.finishIncoming("1000", pending));
+    assert(history.protectQueued("1000"));
+    assert(history.deletionProtected("1000", protectedResult) && protectedResult);
+    assert(history.deleteOne("1000") == History::DeleteResult::Protected);
+    history.unprotectQueued("1000");
+    assert(history.deletionProtected("1000", protectedResult) && !protectedResult);
+    assert(history.deleteOne("1000") == History::DeleteResult::Removed);
+    History restarted;
+    restarted.configure(directory.c_str());
+    assert(restarted.indexFile("c_1000.bin", true));
+    assert(restarted.deleteOne("1000") == History::DeleteResult::Removed);
+    assert(restarted.deleteOne("1000") == History::DeleteResult::Done);
+    assert(restarted.identityOf("1000") == 0);
+    assert(!std::filesystem::exists(std::filesystem::path(directory) / "c_1000.bin"));
+    assert(!std::filesystem::exists(std::filesystem::path(directory) / "c_1000.bin.pdu"));
+}
+
+static void testQueuedConversationsCannotBeEvicted() {
+    const std::string directory = makeDirectory("sms-history-test-queued-eviction");
+    History history;
+    history.configure(directory.c_str());
+    for (size_t i = 0; i < MAX_CONVERSATIONS; ++i) {
+        const auto number = std::to_string(1000 + i);
+        assert(history.append(number.c_str(), "message", A7682E_MESSAGE_READ, i, false, nullptr, nullptr));
+    }
+    assert(history.protectQueued("1000"));
+    assert(history.protectQueued("1001"));
+    assert(history.append("9999", "new", A7682E_MESSAGE_READ, 0, false, nullptr, nullptr));
+    assert(history.identityOf("1000") != 0 && history.identityOf("1001") != 0);
+    assert(history.identityOf("1002") == 0);
+    history.unprotectQueued("1000");
+    assert(history.append("9998", "new", A7682E_MESSAGE_READ, 0, false, nullptr, nullptr));
+    assert(history.identityOf("1000") == 0 && history.identityOf("1001") != 0);
+}
+
 int main() {
     testKeepsOnly200MessagesPerConversationAndSurvivesReload();
     testConversationsAreSeparateAndOrdered();
@@ -498,4 +582,7 @@ int main() {
     testPendingConversationsCannotBeEvicted();
     testReconcilePendingSlots();
     testActiveOutgoingRetentionAndMissingResult();
+    testTrimProtectsPendingAndQueuedMessages();
+    testDeleteProtectsPendingAndQueuedMessages();
+    testQueuedConversationsCannotBeEvicted();
 }

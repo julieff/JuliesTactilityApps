@@ -151,6 +151,7 @@ inline bool isIdentityFileName(const char* name) {
 
 class History {
 public:
+    enum class DeleteResult { Done, Removed, Protected, Error };
     struct Summary {
         bool used;
         char file[FILE_NAME_MAX];
@@ -165,6 +166,48 @@ public:
     };
 
     void setLocks(const Locks& newLocks) { locks = newLocks; }
+
+    void clearQueuedProtection() {
+        lock();
+        std::memset(queuedProtection, 0, sizeof(queuedProtection));
+        unlock();
+    }
+
+    bool protectQueued(const char* number) {
+        char name[FILE_NAME_MAX];
+        fileNameFor(number, name, sizeof(name));
+        lock();
+        for (auto& entry : queuedProtection) {
+            if (entry.count != 0 && std::strcmp(entry.file, name) == 0) {
+                ++entry.count;
+                unlock();
+                return true;
+            }
+        }
+        for (auto& entry : queuedProtection) {
+            if (entry.count == 0) {
+                std::snprintf(entry.file, sizeof(entry.file), "%s", name);
+                entry.count = 1;
+                unlock();
+                return true;
+            }
+        }
+        unlock();
+        return false;
+    }
+
+    void unprotectQueued(const char* number) {
+        char name[FILE_NAME_MAX];
+        fileNameFor(number, name, sizeof(name));
+        lock();
+        for (auto& entry : queuedProtection) {
+            if (entry.count != 0 && std::strcmp(entry.file, name) == 0) {
+                if (--entry.count == 0) entry.file[0] = '\0';
+                break;
+            }
+        }
+        unlock();
+    }
 
     /** Forgets all conversations and uses @a newDirectory, which must exist. */
     void configure(const char* newDirectory) {
@@ -613,6 +656,128 @@ public:
         return position;
     }
 
+    /** The caller holds the file lock. Each call removes at most one eligible record. */
+    bool trimOne(const char* number, size_t limit, bool& removed, bool& deferred) {
+        removed = false;
+        deferred = false;
+        if (!recoverJournal()) return false;
+        char fileName[FILE_NAME_MAX];
+        fileNameFor(number, fileName, sizeof(fileName));
+        lock();
+        const bool protectedConversation = queuedProtectedLocked(fileName);
+        unlock();
+        FILE* file = open(fileName, "r+b");
+        if (file == nullptr) return errno == ENOENT;
+        size_t count = 0;
+        size_t oldest = SIZE_MAX;
+        uint32_t oldestId = UINT32_MAX;
+        const bool readable = forEachSlot(file, [&](size_t index, const Record& record, bool valid) {
+            if (!valid) return;
+            ++count;
+            const bool protectedRecord = protectedConversation || record.reserved[0] == 1 ||
+                (record.id == protectedId && std::strcmp(fileName, protectedFile) == 0);
+            if (!protectedRecord && record.id < oldestId) {
+                oldest = index;
+                oldestId = record.id;
+            }
+        });
+        bool ok = readable;
+        if (ok && count > limit) {
+            if (oldest == SIZE_MAX) {
+                deferred = true;
+            } else {
+                const uint32_t invalid = 0;
+                ok = prepareJournal(file, fileName, oldest * RECORD_SIZE, RECORD_SIZE) &&
+                     std::fseek(file, static_cast<long>(oldest * RECORD_SIZE), SEEK_SET) == 0 &&
+                     std::fwrite(&invalid, sizeof(invalid), 1, file) == 1 && syncFile(file) && commitJournal();
+                removed = ok;
+            }
+        }
+        ok = std::fclose(file) == 0 && ok;
+        if (removed) refreshOrRemember(fileName);
+        return ok;
+    }
+
+    /** The caller holds the file lock and blocks new sends to this conversation. */
+    bool deletionProtected(const char* number, bool& protectedResult) {
+        protectedResult = false;
+        if (!recoverJournal()) return false;
+        char fileName[FILE_NAME_MAX];
+        fileNameFor(number, fileName, sizeof(fileName));
+        lock();
+        protectedResult = queuedProtectedLocked(fileName);
+        unlock();
+        if (protectedResult || std::strcmp(fileName, protectedFile) == 0) {
+            protectedResult = true;
+            return true;
+        }
+        FILE* file = open(fileName, "rb");
+        if (file == nullptr) return errno == ENOENT;
+        bool damaged = false;
+        const bool ok = forEachSlot(file, [&](size_t, const Record& record, bool valid) {
+            if (valid && (record.reserved[0] == 1 || record.state == A7682E_MESSAGE_SENDING))
+                protectedResult = true;
+            if (!valid && record.magic != 0) damaged = true;
+        });
+        return std::fclose(file) == 0 && ok && !damaged;
+    }
+
+    /** The caller holds the file lock and blocks new sends to this conversation. */
+    DeleteResult deleteOne(const char* number) {
+        if (!recoverJournal()) return DeleteResult::Error;
+        char fileName[FILE_NAME_MAX];
+        fileNameFor(number, fileName, sizeof(fileName));
+        lock();
+        const bool queued = queuedProtectedLocked(fileName);
+        unlock();
+        if (queued || std::strcmp(fileName, protectedFile) == 0) return DeleteResult::Protected;
+        FILE* file = open(fileName, "r+b");
+        if (file == nullptr && errno != ENOENT) return DeleteResult::Error;
+        size_t count = 0;
+        size_t first = SIZE_MAX;
+        bool pending = false;
+        bool damaged = false;
+        bool ok = true;
+        if (file != nullptr) {
+            ok = forEachSlot(file, [&](size_t index, const Record& record, bool valid) {
+                if (!valid) {
+                    if (record.magic != 0) damaged = true;
+                    return;
+                }
+                ++count;
+                if (first == SIZE_MAX) first = index;
+                if (record.reserved[0] == 1 || record.state == A7682E_MESSAGE_SENDING) pending = true;
+            });
+            if (ok && !pending && !damaged && count > 0) {
+                const uint32_t invalid = 0;
+                ok = prepareJournal(file, fileName, first * RECORD_SIZE, RECORD_SIZE) &&
+                     std::fseek(file, static_cast<long>(first * RECORD_SIZE), SEEK_SET) == 0 &&
+                     std::fwrite(&invalid, sizeof(invalid), 1, file) == 1 && syncFile(file) && commitJournal();
+            }
+            ok = std::fclose(file) == 0 && ok;
+        }
+        if (!ok || damaged) return DeleteResult::Error;
+        if (pending) return DeleteResult::Protected;
+        if (count > 0) {
+            if (count > 1) refreshOrRemember(fileName);
+            return DeleteResult::Removed;
+        }
+
+        char path[PATH_MAX_LENGTH + FILE_NAME_MAX + 4];
+        if (!pathFor(fileName, path, sizeof(path)) || (std::remove(path) != 0 && errno != ENOENT))
+            return DeleteResult::Error;
+        char identity[FILE_NAME_MAX + 4];
+        if (!identityName(fileName, identity, sizeof(identity)) || !pathFor(identity, path, sizeof(path)) ||
+            (std::remove(path) != 0 && errno != ENOENT)) return DeleteResult::Error;
+        lock();
+        for (auto& entry : table) {
+            if (entry.used && std::strcmp(entry.file, fileName) == 0) entry = Summary {};
+        }
+        unlock();
+        bump();
+        return DeleteResult::Done;
+    }
+
     uint32_t identityOf(const char* number) {
         uint32_t identity = 0;
         lock();
@@ -638,18 +803,31 @@ private:
     uint32_t nextIdentity = 1;
     char protectedFile[FILE_NAME_MAX] {};
     uint32_t protectedId = 0;
+    struct QueuedProtection {
+        char file[FILE_NAME_MAX];
+        unsigned count;
+    };
+    QueuedProtection queuedProtection[MAX_CONVERSATIONS] {};
     std::atomic<uint32_t> revisionCounter { 0 };
 
     void lock() { if (locks.lock != nullptr) locks.lock(locks.context); }
     void unlock() { if (locks.unlock != nullptr) locks.unlock(locks.context); }
     void bump() { revisionCounter.fetch_add(1); }
 
+    bool queuedProtectedLocked(const char* fileName) const {
+        for (const auto& entry : queuedProtection) {
+            if (entry.count != 0 && std::strcmp(entry.file, fileName) == 0) return true;
+        }
+        return false;
+    }
+
     bool canAddConversation(const char* fileName) {
         bool available = false;
         lock();
         for (const auto& entry : table) {
             if (!entry.used || std::strcmp(entry.file, fileName) == 0 ||
-                (entry.pending == 0 && std::strcmp(entry.file, protectedFile) != 0)) {
+                (entry.pending == 0 && std::strcmp(entry.file, protectedFile) != 0 &&
+                 !queuedProtectedLocked(entry.file))) {
                 available = true;
                 break;
             }
@@ -916,6 +1094,7 @@ private:
             }
             if (std::strcmp(table[i].file, fileName) == 0) position = i;
             if (table[i].pending == 0 && std::strcmp(table[i].file, protectedFile) != 0 &&
+                !queuedProtectedLocked(table[i].file) &&
                 (oldest == SIZE_MAX || table[i].lastId < table[oldest].lastId)) oldest = i;
         }
         if (summary.count == 0) {

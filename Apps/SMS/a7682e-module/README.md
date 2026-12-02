@@ -6,21 +6,38 @@ UART1 controller on GPIO10 (ESP32 TX, modem RXD) and GPIO11 (ESP32 RX, modem TXD
 and P10 for modem power and PWRKEY enable. The board pin map does not provide a
 modem reset pin.
 
-On start, it powers the modem, opens the UART at 115200 baud, waits for `AT`,
-then configures echo, SIM readiness, signal/registration queries, text mode and
-new-message indications. `a7682e_send_sms()` queues messages for a worker to
+The module keeps its history and queue available independently of modem power.
+It reads the saved power setting before turning on the modem; on a fresh
+installation it defaults to on. Unreadable settings keep the modem off while
+the worker retries. Power changes and their persistence are asynchronous;
+errors are reported and failed writes are retried. When enabled, it powers the
+modem, opens the UART at 115200 baud, waits for `AT`, then configures echo,
+SIM readiness, signal/registration queries, text mode and new-message
+indications. `a7682e_send_sms()` queues messages for a worker to
 send with `AT+CMGS`. The queue is capped at four 160-character messages from
 the driver's supported single-septet ASCII set, including the active message.
-Rejected or unsubmitted messages are retried. If the modem's acknowledgement
+Rejected or unsubmitted messages are retried when retry is enabled. If the modem's acknowledgement
 is lost after submission, the outcome is unknown and the message is not
 automatically retried. The queue is volatile across
 module/device restart.
 
-The same worker, about every ten seconds while idle (a send or retry can delay
+Turning off waits for an active send to finish, then cuts modem power and pauses
+polling and queued sends. New sends are rejected until the modem is on again.
+Existing conversations remain accessible. The settings files use alternating
+synced records; durability depends on the filesystem and storage honouring
+`fsync` and rename. An invalid settings record leaves the modem off and is
+reported rather than silently defaulting to on.
+
+The same worker, at the selected 10, 30, 60 or 120 second interval while idle (a send or retry can delay
 it):
 
-- polls `AT+CSQ` and publishes low (RSSI 0-10), medium (11-20), high (21-31),
-  or unavailable (including RSSI 99 or a failed query);
+- checks `AT+CPIN?` and, when the SIM is ready, polls `AT+CSQ` and publishes
+  low (RSSI 0-10), medium (11-20), high (21-31), or unavailable. A missing,
+  locked, non-ready or unconfirmed SIM, RSSI 99, or a failed query produces
+  unavailable. SIM changes can take until the next poll (or longer while the
+  worker is busy) to appear. It also queries circuit and LTE registration with
+  `AT+CREG?` and `AT+CEREG?`; errors and malformed replies are unavailable.
+  Stale readings are marked. Signal and registration do not guarantee SMS service;
 - queries the preferred read/delete storage with `AT+CPMS?` and scans its
   slots with `AT+CMGR` in PDU mode. It saves each received message and only
   then deletes that slot with `AT+CMGD`. Initialization does not select SIM
@@ -29,8 +46,16 @@ it):
   slot. Failed deletions do not prevent later slots from being scanned.
   Existing messages in the preferred store are also imported and deleted
   automatically, including before the app is opened;
-- posts a notification for each new message, whose action starts the SMS app
-  on that conversation. Notifications are dismissed when the module stops.
+- posts full or generic notifications, or suppresses them, according to the
+  setting. Generic notifications still open the conversation. Changing the
+  setting does not alter already posted notifications. Notifications are
+  dismissed when the module stops.
+
+The worker loads independent checked two-slot SMS settings for notification
+privacy, polling, retention and automatic send retry. Defaults apply only when
+both settings records are missing. Read failures suppress notifications and
+automatic retries until settings are known; writes are asynchronous and
+retried, with status exposed to the UI. The modem power records are unchanged.
 
 Conversations are stored by `History.h` in
 `<data>/appdata/julieff.sms/conversations`, one ring file per conversation,
@@ -63,6 +88,17 @@ deletions are not evicted to make room for new conversations. A conversation
 whose oldest ring slot is still awaiting deletion can temporarily reject new
 messages until that deletion is resolved.
 An active outgoing record is protected from retention until its result is saved.
+Every queued conversation is also protected from eviction and trimming. Smaller
+retention limits are applied one journaled record at a time after the setting
+has been saved; pending incoming records are not removed. Protected excess is
+reported and trimming is retried.
+
+Confirmed per-conversation deletion is refused while sends or incoming modem
+deletions are pending. It records a synced deletion intent, journal-removes
+records in bounded steps, and resumes after restart. New sends to the target
+are rejected while deletion is pending and inbox polling is paused until it
+finishes. If the deletion intent cannot be read, inbox polling and new sends
+are held until it can be checked. File removal is not secure erasure.
 
 The API (`a7682e/sms.h`) exports the conversations from memory (safe on the UI
 thread) and reads a conversation or marks it read with file I/O (don't call
@@ -75,3 +111,11 @@ loaded at boot.
 Host tests of the storage and the PDU parser: from `Apps/SMS`, run
 `g++ -std=c++17 -I a7682e-module/include -I a7682e-module/main/Source tests/HistoryTests.cpp`
 and execute the result.
+For SIM readiness and signal tests, compile `tests/SignalTests.cpp` with
+`g++ -std=c++17` and execute the result.
+For power-setting tests, compile `tests/PowerSettingsTests.cpp` with the same
+include paths as the history test and execute the result.
+Use the same command with `tests/PowerServiceTests.cpp` to test the power
+controller with simulated storage and hardware.
+The same include paths also work for `SmsSettingsTests.cpp`,
+`DeleteIntentTests.cpp`, `DiagnosticsTests.cpp` and `SendPolicyTests.cpp`.

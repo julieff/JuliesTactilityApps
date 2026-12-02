@@ -7,6 +7,7 @@
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
 #include <lvgl/icons/shared.h>
+#include <lvgl/theme.h>
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/icon_button.h>
 #include <lvgl/widgets/list.h>
@@ -27,6 +28,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace {
@@ -34,7 +36,7 @@ namespace {
 constexpr unsigned UI_REFRESH_MS = 500;
 constexpr char OPEN_ARGUMENT_PREFIX[] = "open:";
 
-enum class Page { Conversations, Thread, Compose };
+enum class Page { Conversations, Thread, Compose, Settings };
 
 struct AppContext {
     struct ReplyDraft {
@@ -66,13 +68,33 @@ struct AppContext {
     lv_obj_t* root = nullptr;
     lv_obj_t* signalBars[3] {};
     lv_obj_t* signalSlash = nullptr;
-    lv_obj_t* signalText = nullptr;
     lv_obj_t* modemStatusLabel = nullptr;
     lv_obj_t* listBox = nullptr;
     lv_obj_t* threadBox = nullptr;
     lv_obj_t* phoneField = nullptr;
     lv_obj_t* messageField = nullptr;
     lv_obj_t* sendStatus = nullptr;
+    lv_obj_t* powerSwitch = nullptr;
+    lv_obj_t* powerStatus = nullptr;
+    lv_obj_t* notificationDropdown = nullptr;
+    lv_obj_t* pollDropdown = nullptr;
+    lv_obj_t* retrySwitch = nullptr;
+    lv_obj_t* retentionDropdown = nullptr;
+    lv_obj_t* retentionConfirmation = nullptr;
+    lv_obj_t* retentionStatus = nullptr;
+    uint16_t pendingRetention = 0;
+    lv_obj_t* deleteDropdown = nullptr;
+    lv_obj_t* deleteButton = nullptr;
+    lv_obj_t* deleteConfirmation = nullptr;
+    lv_obj_t* deleteWarning = nullptr;
+    lv_obj_t* deleteStatus = nullptr;
+    char pendingDelete[A7682E_PHONE_NUMBER_MAX + 1] {};
+    A7682eConversation deleteChoices[A7682E_HISTORY_CONVERSATIONS] {};
+    size_t deleteChoiceCount = 0;
+    bool deleteChoicesFailed = false;
+    uint32_t deleteChoicesRevision = UINT32_MAX;
+    lv_obj_t* settingsStatus = nullptr;
+    lv_obj_t* diagnostics = nullptr;
     lv_timer_t* refreshTimer = nullptr;
     lv_timer_t* pageTimer = nullptr;
     uint32_t shownRevision = 0;
@@ -109,9 +131,6 @@ void findModem(AppContext* context) {
         if (statusError == ERROR_NONE && modemStatus.initialized) {
             context->modem = modem;
             context->modemApi = api;
-            snprintf(context->status, sizeof(context->status),
-                     "A7682E ready. %u message(s) queued.",
-                     static_cast<unsigned>(modemStatus.queued_messages));
         } else {
             device_put(modem);
             snprintf(context->status, sizeof(context->status),
@@ -134,13 +153,29 @@ void clearWidgetPointers(AppContext* context) {
     context->root = nullptr;
     for (auto& bar : context->signalBars) bar = nullptr;
     context->signalSlash = nullptr;
-    context->signalText = nullptr;
     context->modemStatusLabel = nullptr;
     context->listBox = nullptr;
     context->threadBox = nullptr;
     context->phoneField = nullptr;
     context->messageField = nullptr;
     context->sendStatus = nullptr;
+    context->powerSwitch = nullptr;
+    context->powerStatus = nullptr;
+    context->notificationDropdown = nullptr;
+    context->pollDropdown = nullptr;
+    context->retrySwitch = nullptr;
+    context->retentionDropdown = nullptr;
+    context->retentionConfirmation = nullptr;
+    context->retentionStatus = nullptr;
+    context->deleteDropdown = nullptr;
+    context->deleteButton = nullptr;
+    context->deleteConfirmation = nullptr;
+    context->deleteWarning = nullptr;
+    context->deleteStatus = nullptr;
+    context->pendingDelete[0] = '\0';
+    context->pendingRetention = 0;
+    context->settingsStatus = nullptr;
+    context->diagnostics = nullptr;
 }
 
 void onPageTimer(lv_timer_t* timer) {
@@ -180,6 +215,10 @@ void onNewSms(lv_event_t* event) {
     showPage(static_cast<AppContext*>(lv_event_get_user_data(event)), Page::Compose);
 }
 
+void onSettings(lv_event_t* event) {
+    showPage(static_cast<AppContext*>(lv_event_get_user_data(event)), Page::Settings);
+}
+
 void onBack(lv_event_t* event) {
     showPage(static_cast<AppContext*>(lv_event_get_user_data(event)), Page::Conversations);
 }
@@ -205,17 +244,21 @@ void refreshSignal(AppContext* context) {
         const error_t error = context->modemApi->get_status(context->modem, &status);
         if (error == ERROR_NONE && status.initialized) {
             signal = status.signal;
-            const int written = snprintf(context->status, sizeof(context->status),
-                                         "A7682E ready. %u message(s) queued.",
-                                         static_cast<unsigned>(status.queued_messages));
-            if (written > 0 && static_cast<size_t>(written) < sizeof(context->status)) {
-                if (!status.history_ready) {
-                    snprintf(context->status + written, sizeof(context->status) - written,
-                             " Conversation storage is not ready yet.");
-                } else if (status.storage_failed) {
-                    snprintf(context->status + written, sizeof(context->status) - written,
-                             " The last message could not be saved.");
-                }
+            context->status[0] = '\0';
+            if (!status.history_ready) {
+                snprintf(context->status, sizeof(context->status), "Conversation storage is not ready yet.");
+            } else if (status.storage_failed) {
+                snprintf(context->status, sizeof(context->status), "The last message could not be saved.");
+            } else if (!status.power_setting_ready) {
+                snprintf(context->status, sizeof(context->status), "Modem power setting unavailable.");
+            } else if (!status.power_requested || !status.power_on) {
+                snprintf(context->status, sizeof(context->status), "Modem is off or changing power state.");
+            }
+            if (status.queued_messages > 0) {
+                const size_t length = strlen(context->status);
+                snprintf(context->status + length, sizeof(context->status) - length,
+                         "%s%u message(s) queued.", length > 0 ? " " : "",
+                         static_cast<unsigned>(status.queued_messages));
             }
         } else if (error == ERROR_NONE) {
             snprintf(context->status, sizeof(context->status), "A7682E is not ready.");
@@ -225,16 +268,138 @@ void refreshSignal(AppContext* context) {
         }
     }
     lv_label_set_text(context->modemStatusLabel, context->status);
+    lv_obj_set_hidden(context->modemStatusLabel, context->status[0] == '\0');
     const unsigned bars = signal == A7682E_SIGNAL_UNAVAILABLE ? 3 : static_cast<unsigned>(signal);
     for (unsigned i = 0; i < 3; ++i) {
         lv_obj_set_style_bg_opa(context->signalBars[i], i < bars ? LV_OPA_COVER : LV_OPA_30,
                                 LV_STATE_DEFAULT);
     }
     lv_obj_set_hidden(context->signalSlash, signal != A7682E_SIGNAL_UNAVAILABLE);
-    const char* text = signal == A7682E_SIGNAL_LOW ? "Signal: low" :
-                       signal == A7682E_SIGNAL_MEDIUM ? "Signal: medium" :
-                       signal == A7682E_SIGNAL_HIGH ? "Signal: high" : "Signal unavailable";
-    lv_label_set_text(context->signalText, text);
+}
+
+const char* registrationText(int8_t value) {
+    switch (value) {
+        case 0: return "Not registered";
+        case 1: return "Home network";
+        case 2: return "Searching";
+        case 3: return "Registration denied";
+        case 4: return "Unknown";
+        case 5: return "Roaming";
+        case -1: return "Unavailable or unsupported";
+        default: return "Other registration state";
+    }
+}
+
+void refreshSettings(AppContext* context) {
+    if (context->powerSwitch == nullptr || context->powerStatus == nullptr) return;
+    A7682eStatus status {};
+    if (context->modem == nullptr ||
+        context->modemApi->get_status(context->modem, &status) != ERROR_NONE) {
+        lv_obj_add_state(context->powerSwitch, LV_STATE_DISABLED);
+        if (context->settingsStatus != nullptr) {
+            lv_obj_add_state(context->notificationDropdown, LV_STATE_DISABLED);
+            lv_obj_add_state(context->pollDropdown, LV_STATE_DISABLED);
+            lv_obj_add_state(context->retrySwitch, LV_STATE_DISABLED);
+            lv_obj_add_state(context->retentionDropdown, LV_STATE_DISABLED);
+            lv_obj_add_state(context->deleteDropdown, LV_STATE_DISABLED);
+            lv_obj_add_state(context->deleteButton, LV_STATE_DISABLED);
+            lv_label_set_text(context->settingsStatus, "SMS settings unavailable.");
+            lv_label_set_text(context->deleteStatus, "Deletion unavailable.");
+            lv_label_set_text(context->diagnostics, "Diagnostics unavailable.");
+        }
+        lv_label_set_text(context->powerStatus, context->modem == nullptr ? context->status :
+                                                                   "Modem status unavailable.");
+        return;
+    }
+    lv_obj_set_state(context->powerSwitch, LV_STATE_DISABLED, !status.power_setting_ready);
+    lv_obj_set_state(context->powerSwitch, LV_STATE_CHECKED, status.power_requested);
+    const char* text = status.power_setting_failed ?
+                       "Cannot read or save the power setting; retrying." :
+                       status.power_error != ERROR_NONE ? "Modem power change failed; retrying." :
+                       !status.power_setting_ready ? "Loading power setting..." :
+                       status.power_setting_pending && (status.power_changing || status.power_requested != status.power_on) ?
+                       "Saving setting and changing modem power..." :
+                       status.power_changing || status.power_requested != status.power_on ?
+                       "Changing modem power..." :
+                       status.power_setting_pending ? "Saving power setting..." :
+                       status.power_on ? "Modem is on." : "Modem is off.";
+    lv_label_set_text(context->powerStatus, text);
+    if (context->settingsStatus == nullptr) return;
+    lv_obj_set_state(context->notificationDropdown, LV_STATE_DISABLED, !status.settings_ready);
+    lv_obj_set_state(context->pollDropdown, LV_STATE_DISABLED, !status.settings_ready);
+    lv_obj_set_state(context->retrySwitch, LV_STATE_DISABLED, !status.settings_ready);
+    lv_obj_set_state(context->retentionDropdown, LV_STATE_DISABLED, !status.settings_ready);
+    if (context->deleteChoicesRevision != status.history_revision) {
+        context->deleteChoicesRevision = status.history_revision;
+        char previouslySelected[A7682E_PHONE_NUMBER_MAX + 1] {};
+        const uint32_t previousIndex = lv_dropdown_get_selected(context->deleteDropdown);
+        if (previousIndex < context->deleteChoiceCount) {
+            snprintf(previouslySelected, sizeof(previouslySelected), "%s",
+                     context->deleteChoices[previousIndex].number);
+        }
+        size_t count = 0;
+        const error_t error = context->modemApi->get_conversations(context->modem, context->deleteChoices,
+                                                                   A7682E_HISTORY_CONVERSATIONS, &count);
+        context->deleteChoiceCount = error == ERROR_NONE ? count : 0;
+        context->deleteChoicesFailed = error != ERROR_NONE;
+        if (context->deleteChoicesFailed) context->deleteChoicesRevision = UINT32_MAX;
+        std::string options;
+        for (size_t i = 0; i < context->deleteChoiceCount; ++i) {
+            if (!options.empty()) options += '\n';
+            options += context->deleteChoices[i].number;
+        }
+        lv_dropdown_set_options(context->deleteDropdown, options.empty() ? "No conversations" : options.c_str());
+        for (size_t i = 0; i < context->deleteChoiceCount; ++i) {
+            if (strcmp(previouslySelected, context->deleteChoices[i].number) == 0) {
+                lv_dropdown_set_selected(context->deleteDropdown, static_cast<uint32_t>(i));
+                break;
+            }
+        }
+    }
+    const bool deleteDisabled = !status.deletion_ready || status.deletion_pending || context->deleteChoiceCount == 0;
+    lv_obj_set_state(context->deleteDropdown, LV_STATE_DISABLED, deleteDisabled);
+    lv_obj_set_state(context->deleteButton, LV_STATE_DISABLED, deleteDisabled);
+    lv_obj_set_hidden(context->deleteConfirmation, context->pendingDelete[0] == '\0');
+    lv_label_set_text(context->deleteStatus,
+                      status.deletion == A7682E_DELETE_LOADING ? "Checking unfinished deletions..." :
+                      status.deletion == A7682E_DELETE_WORKING ? "Deleting conversation..." :
+                      status.deletion == A7682E_DELETE_PROTECTED ?
+                      "Cannot delete: a send or modem deletion is pending." :
+                      status.deletion == A7682E_DELETE_FAILED ? "Deletion storage error; retrying when possible." :
+                      context->deleteChoicesFailed ? "Could not load conversations; retrying." :
+                      "Choose one conversation to delete.");
+    lv_dropdown_set_selected(context->notificationDropdown, static_cast<uint32_t>(status.settings.notification));
+    const uint32_t pollIndex = status.settings.poll_seconds == 30 ? 1 :
+                               status.settings.poll_seconds == 60 ? 2 :
+                               status.settings.poll_seconds == 120 ? 3 : 0;
+    lv_dropdown_set_selected(context->pollDropdown, pollIndex);
+    lv_obj_set_state(context->retrySwitch, LV_STATE_CHECKED, status.settings.retry);
+    const uint16_t retention = context->pendingRetention != 0 ? context->pendingRetention : status.settings.retention;
+    lv_dropdown_set_selected(context->retentionDropdown, retention == 50 ? 0 : retention == 100 ? 1 : 2);
+    lv_obj_set_hidden(context->retentionConfirmation, context->pendingRetention == 0);
+    lv_label_set_text(context->retentionStatus,
+                      status.retention_failed ? "History trimming failed; retrying." :
+                      status.retention_working ? "Trimming older messages..." :
+                      status.retention_deferred ? "Some messages are protected; trimming will be retried." :
+                      "Older eligible messages are removed when the limit is exceeded.");
+    lv_label_set_text(context->settingsStatus,
+                      status.settings_failed ? "Cannot read or save SMS settings; retrying." :
+                      !status.settings_ready ? "Loading SMS settings..." :
+                      status.settings_pending ? "Saving SMS settings..." : "SMS settings saved.");
+    const char* sim = status.sim == A7682E_SIM_READY ? "Ready" :
+                      status.sim == A7682E_SIM_NOT_READY ? "Not ready" : "Unavailable";
+    const char* signal = status.signal == A7682E_SIGNAL_LOW ? "Low" :
+                         status.signal == A7682E_SIGNAL_MEDIUM ? "Medium" :
+                         status.signal == A7682E_SIGNAL_HIGH ? "High" : "Unavailable";
+    char details[384];
+    snprintf(details, sizeof(details),
+             "Modem: %s\nSIM: %s\nRadio signal: %s\nNetwork: %s\nLTE registration: %s\n"
+             "Last modem error: %s\n%sSignal and registration do not guarantee SMS service.",
+             status.power_on ? "On" : "Off", sim, signal,
+             registrationText(status.circuit_registration), registrationText(status.eps_registration),
+             status.last_modem_error == ERROR_NONE ? "None recorded" : error_to_string(status.last_modem_error),
+             status.diagnostics_stale ? "Readings unavailable or stale. " : "");
+    lv_label_set_text(context->diagnostics, details);
 }
 
 // Fills the list again when a conversation changed
@@ -266,54 +431,57 @@ void refreshConversations(AppContext* context, bool force) {
     }
     for (size_t i = 0; i < context->shownCount; ++i) {
         const A7682eConversation& conversation = context->shownConversations[i];
-        char text[A7682E_PHONE_NUMBER_MAX + A7682E_PREVIEW_MAX + 24];
-        if (conversation.unread > 0) {
-            snprintf(text, sizeof(text), "* %s (%u): %s", conversation.number,
-                     static_cast<unsigned>(conversation.unread), conversation.preview);
-        } else {
-            snprintf(text, sizeof(text), "%s: %s%s", conversation.number,
-                     a7682e_message_is_outgoing(conversation.last_state) ? "You: " : "",
-                     conversation.preview);
+        lv_obj_t* button = lvgl_list_add_button(context->listBox, nullptr, conversation.number);
+        if (conversation.unread != 0) {
+            char count[16];
+            if (conversation.unread >= 99) snprintf(count, sizeof(count), "99+");
+            else snprintf(count, sizeof(count), "%u", static_cast<unsigned>(conversation.unread));
+            lv_label_set_text(lv_label_create(button), count);
+            lv_obj_t* icon = lv_label_create(button);
+            lv_obj_set_style_text_font(icon, lvgl_get_shared_icon_default_font(), LV_STATE_DEFAULT);
+            lv_label_set_text(icon, LVGL_ICON_SHARED_MAIL);
         }
-        lv_obj_t* button = lvgl_list_add_button(context->listBox, nullptr, text);
         lv_obj_add_event_cb(button, onConversationClicked, LV_EVENT_CLICKED, context);
     }
     lvgl_list_hide_last_divider(context->listBox);
 }
 
-void addBubble(lv_obj_t* box, const A7682eMessage& message) {
+void addBubble(lv_obj_t* box, const A7682eMessage& message, const char* number) {
     const bool outgoing = a7682e_message_is_outgoing(message.state);
     lv_obj_t* row = lv_obj_create(box);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, outgoing ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START,
-                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_border_width(row, LV_DPX(3), LV_STATE_DEFAULT);
+    lv_obj_set_style_border_side(row, outgoing ? LV_BORDER_SIDE_RIGHT : LV_BORDER_SIDE_LEFT, LV_STATE_DEFAULT);
+    const lv_color_t accent = lvgl_theme_is_mono() ? lv_obj_get_style_text_color(box, LV_PART_MAIN) :
+                              outgoing ? lv_theme_get_color_secondary(box) : lv_theme_get_color_primary(box);
+    lv_obj_set_style_border_color(row, accent, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_opa(row, LV_OPA_COVER, LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(row, outgoing ? 0 : LV_DPX(6), LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(row, outgoing ? LV_DPX(6) : 0, LV_STATE_DEFAULT);
     lv_obj_set_clickable(row, false);
+    lv_obj_set_scrollable(row, false);
 
-    lv_obj_t* bubble = lv_obj_create(row);
-    lv_obj_set_size(bubble, LV_PCT(80), LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(bubble, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_scrollable(bubble, false);
-    lv_obj_set_style_radius(bubble, LV_DPX(8), LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_all(bubble, LV_DPX(6), LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(bubble, 0, LV_STATE_DEFAULT);
-    if (outgoing) {
-        const lv_palette_t palette = message.state == A7682E_MESSAGE_FAILED ? LV_PALETTE_RED : LV_PALETTE_BLUE;
-        lv_obj_set_style_bg_color(bubble, lv_palette_main(palette), LV_STATE_DEFAULT);
-        lv_obj_set_style_text_color(bubble, lv_color_white(), LV_STATE_DEFAULT);
-    }
-
-    lv_obj_t* text = lv_label_create(bubble);
+    const lv_text_align_t alignment = outgoing ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT;
+    lv_obj_t* sender = lv_label_create(row);
+    lv_obj_set_width(sender, LV_PCT(100));
+    lv_obj_set_style_text_align(sender, alignment, LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(sender, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);
+    lv_label_set_text(sender, outgoing ? "You" : number);
+    lv_obj_t* text = lv_label_create(row);
     lv_label_set_long_mode(text, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(text, LV_PCT(100));
+    lv_obj_set_style_text_align(text, alignment, LV_STATE_DEFAULT);
     lv_label_set_text(text, message.text);
 
     const char* note = message.state == A7682E_MESSAGE_SENDING ? "Sending..." :
                        message.state == A7682E_MESSAGE_FAILED ? "Not sent" :
                        message.state == A7682E_MESSAGE_UNKNOWN ? "Send outcome unknown" : nullptr;
     if (note != nullptr) {
-        lv_obj_t* noteLabel = lv_label_create(bubble);
+        lv_obj_t* noteLabel = lv_label_create(row);
+        lv_obj_set_width(noteLabel, LV_PCT(100));
+        lv_obj_set_style_text_align(noteLabel, alignment, LV_STATE_DEFAULT);
         lv_obj_set_style_text_font(noteLabel, lvgl_get_text_font(FONT_SIZE_SMALL), LV_STATE_DEFAULT);
         lv_label_set_text(noteLabel, note);
     }
@@ -337,7 +505,7 @@ void refreshThread(AppContext* context) {
                                                                  "No messages yet.");
         }
         for (const auto& message : context->messages) {
-            addBubble(context->threadBox, message);
+            addBubble(context->threadBox, message, context->threadNumber);
         }
     }
     lv_obj_update_layout(context->threadBox);
@@ -356,6 +524,9 @@ void refreshUi(lv_timer_t* timer) {
             refreshThread(context);
             break;
         case Page::Compose:
+            break;
+        case Page::Settings:
+            refreshSettings(context);
             break;
     }
 }
@@ -421,6 +592,7 @@ void createHomeHeader(lv_obj_t* parent, AppContext* context) {
     lv_obj_remove_style_all(actions);
     lv_obj_set_size(actions, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(actions, LV_FLEX_FLOW_ROW);
+    createHeaderButton(actions, LVGL_ICON_SHARED_SETTINGS, onSettings, context);
     createHeaderButton(actions, LVGL_ICON_SHARED_ADD, onNewSms, context);
     lvgl_grid_navigation_add(actions);
 }
@@ -447,6 +619,8 @@ const char* describeSendError(error_t error) {
             return "The send queue is full. Try again shortly.";
         case ERROR_OUT_OF_RANGE:
             return "The message is too long.";
+        case ERROR_INVALID_STATE:
+            return "The modem is off or not ready. Turn it on in settings.";
         default:
             return "The message was not queued.";
     }
@@ -504,20 +678,249 @@ void createConversationsPage(lv_obj_t* parent, AppContext* context) {
     createHomeHeader(parent, context);
     lv_obj_t* content = createContent(parent);
 
-    context->signalText = lv_label_create(content);
-    lv_obj_set_width(context->signalText, LV_PCT(100));
-    lv_obj_t* card = lvgl_card_create(content);
-    lv_obj_set_width(card, LV_PCT(100));
-    lv_obj_set_height(card, LV_SIZE_CONTENT);
-    lv_obj_set_scrollable(card, false);
-    context->listBox = lvgl_list_create(card);
+    context->listBox = lvgl_list_create(content);
     lv_obj_set_size(context->listBox, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_border_width(context->listBox, 0, LV_STATE_DEFAULT);
     lv_obj_set_scrollable(context->listBox, false);
     context->modemStatusLabel = lv_label_create(content);
     lv_label_set_text(context->modemStatusLabel, context->status);
     lv_label_set_long_mode(context->modemStatusLabel, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(context->modemStatusLabel, LV_PCT(100));
     refreshConversations(context, true);
+}
+
+void onPowerChanged(lv_event_t* event) {
+    auto* context = static_cast<AppContext*>(lv_event_get_user_data(event));
+    const bool enabled = lv_obj_has_state(lv_event_get_target_obj(event), LV_STATE_CHECKED);
+    if (context->modem == nullptr || context->modemApi->set_power(context->modem, enabled) != ERROR_NONE) {
+        refreshSettings(context);
+        lv_label_set_text(context->powerStatus, "Could not request modem power change.");
+    } else {
+        refreshSettings(context);
+    }
+}
+
+void onSmsSettingsChanged(lv_event_t* event) {
+    auto* context = static_cast<AppContext*>(lv_event_get_user_data(event));
+    A7682eStatus status {};
+    if (context->modem == nullptr ||
+        context->modemApi->get_status(context->modem, &status) != ERROR_NONE || !status.settings_ready) {
+        refreshSettings(context);
+        if (context->settingsStatus != nullptr) lv_label_set_text(context->settingsStatus, "SMS settings unavailable.");
+        return;
+    }
+    lv_obj_t* target = lv_event_get_target_obj(event);
+    if (target == context->notificationDropdown) {
+        status.settings.notification = static_cast<A7682eNotificationMode>(lv_dropdown_get_selected(target));
+    } else if (target == context->pollDropdown) {
+        constexpr uint16_t intervals[] = { 10, 30, 60, 120 };
+        const uint32_t selected = lv_dropdown_get_selected(target);
+        if (selected >= sizeof(intervals) / sizeof(intervals[0])) return;
+        status.settings.poll_seconds = intervals[selected];
+    } else if (target == context->retrySwitch) {
+        status.settings.retry = lv_obj_has_state(target, LV_STATE_CHECKED);
+    } else if (target == context->retentionDropdown) {
+        constexpr uint16_t limits[] = { 50, 100, 200 };
+        const uint32_t selected = lv_dropdown_get_selected(target);
+        if (selected >= sizeof(limits) / sizeof(limits[0])) return;
+        if (limits[selected] < status.settings.retention) {
+            context->pendingRetention = limits[selected];
+            refreshSettings(context);
+            return;
+        }
+        context->pendingRetention = 0;
+        status.settings.retention = limits[selected];
+    }
+    if (context->modemApi->set_settings(context->modem, &status.settings) != ERROR_NONE) {
+        refreshSettings(context);
+        lv_label_set_text(context->settingsStatus, "Could not request SMS settings change.");
+    } else {
+        refreshSettings(context);
+    }
+}
+
+void onRetentionConfirm(lv_event_t* event) {
+    auto* context = static_cast<AppContext*>(lv_event_get_user_data(event));
+    const bool confirm = lv_obj_get_user_data(lv_event_get_target_obj(event)) != nullptr;
+    A7682eStatus status {};
+    if (confirm && context->pendingRetention != 0 &&
+        context->modem != nullptr && context->modemApi->get_status(context->modem, &status) == ERROR_NONE) {
+        status.settings.retention = context->pendingRetention;
+        if (context->modemApi->set_settings(context->modem, &status.settings) != ERROR_NONE) {
+            context->pendingRetention = 0;
+            refreshSettings(context);
+            lv_label_set_text(context->settingsStatus, "Could not request retention change.");
+            return;
+        }
+    }
+    context->pendingRetention = 0;
+    refreshSettings(context);
+}
+
+void onDeleteRequested(lv_event_t* event) {
+    auto* context = static_cast<AppContext*>(lv_event_get_user_data(event));
+    const uint32_t selected = lv_dropdown_get_selected(context->deleteDropdown);
+    if (selected >= context->deleteChoiceCount) return;
+    snprintf(context->pendingDelete, sizeof(context->pendingDelete), "%s", context->deleteChoices[selected].number);
+    char warning[96];
+    snprintf(warning, sizeof(warning), "Delete all messages with %s?", context->pendingDelete);
+    lv_label_set_text(context->deleteWarning, warning);
+    lv_obj_set_hidden(context->deleteConfirmation, false);
+}
+
+void onDeleteConfirm(lv_event_t* event) {
+    auto* context = static_cast<AppContext*>(lv_event_get_user_data(event));
+    const bool confirm = lv_obj_get_user_data(lv_event_get_target_obj(event)) != nullptr;
+    if (confirm && context->pendingDelete[0] != '\0' &&
+        (context->modem == nullptr ||
+         context->modemApi->delete_conversation(context->modem, context->pendingDelete) != ERROR_NONE)) {
+        context->pendingDelete[0] = '\0';
+        refreshSettings(context);
+        lv_label_set_text(context->deleteStatus, "Could not request conversation deletion.");
+        return;
+    }
+    context->pendingDelete[0] = '\0';
+    refreshSettings(context);
+}
+
+lv_obj_t* createSettingsCard(lv_obj_t* parent, const char* title = nullptr) {
+    lv_obj_t* card = lvgl_card_create(parent);
+    lv_obj_set_size(card, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(card, LV_DPX(8), LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(card, LV_MAX(LV_DPX(3), 3), LV_STATE_DEFAULT);
+    lv_obj_set_style_border_color(card, lv_obj_get_style_text_color(card, LV_PART_MAIN), LV_STATE_DEFAULT);
+    lv_obj_set_style_border_opa(card, LV_OPA_COVER, LV_STATE_DEFAULT);
+    lv_obj_set_style_border_side(card, LV_BORDER_SIDE_FULL, LV_STATE_DEFAULT);
+    lv_obj_set_scrollable(card, false);
+    if (title != nullptr) {
+        lv_obj_t* label = lv_label_create(card);
+        lv_obj_set_width(label, LV_PCT(100));
+        lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+        lv_label_set_text(label, title);
+    }
+    return card;
+}
+
+void createSettingsPage(lv_obj_t* parent, AppContext* context) {
+    lv_obj_t* toolbar = lvgl_toolbar_create(parent, "SMS settings");
+    lv_obj_set_width(toolbar, LV_PCT(100));
+    lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBack, context);
+    lv_obj_t* content = createContent(parent);
+    lv_obj_set_style_pad_row(content, LV_DPX(8), LV_STATE_DEFAULT);
+    lv_obj_t* card = createSettingsCard(content);
+    lv_obj_t* row = lv_obj_create(card);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(row, false);
+    lv_obj_t* label = lv_label_create(row);
+    lv_label_set_text(label, "Modem");
+    lv_obj_set_flex_grow(label, 1);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+    context->powerSwitch = lv_switch_create(row);
+    lvgl_grid_navigation_add(row);
+    lvgl_grid_navigation_focus_without_touch(row, context->powerSwitch);
+    lv_obj_add_event_cb(context->powerSwitch, onPowerChanged, LV_EVENT_VALUE_CHANGED, context);
+    context->powerStatus = lv_label_create(card);
+    lv_obj_set_width(context->powerStatus, LV_PCT(100));
+    lv_label_set_long_mode(context->powerStatus, LV_LABEL_LONG_MODE_WRAP);
+
+    card = createSettingsCard(content, "Notifications");
+    context->notificationDropdown = lv_dropdown_create(card);
+    lv_obj_set_width(context->notificationDropdown, LV_PCT(100));
+    lv_dropdown_set_options(context->notificationDropdown, "Full preview\nGeneric\nOff");
+    lv_obj_add_event_cb(context->notificationDropdown, onSmsSettingsChanged, LV_EVENT_VALUE_CHANGED, context);
+
+    card = createSettingsCard(content, "Receive and signal polling");
+    context->pollDropdown = lv_dropdown_create(card);
+    lv_obj_set_width(context->pollDropdown, LV_PCT(100));
+    lv_dropdown_set_options(context->pollDropdown, "10 seconds\n30 seconds\n60 seconds\n120 seconds");
+    lv_obj_add_event_cb(context->pollDropdown, onSmsSettingsChanged, LV_EVENT_VALUE_CHANGED, context);
+
+    card = createSettingsCard(content);
+    row = lv_obj_create(card);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_scrollable(row, false);
+    label = lv_label_create(row);
+    lv_label_set_text(label, "Retry rejected sends");
+    lv_obj_set_flex_grow(label, 1);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+    context->retrySwitch = lv_switch_create(row);
+    lvgl_grid_navigation_add(row);
+    lvgl_grid_navigation_focus_without_touch(row, context->retrySwitch);
+    lv_obj_add_event_cb(context->retrySwitch, onSmsSettingsChanged, LV_EVENT_VALUE_CHANGED, context);
+
+    card = createSettingsCard(content, "Messages per conversation");
+    context->retentionDropdown = lv_dropdown_create(card);
+    lv_obj_set_width(context->retentionDropdown, LV_PCT(100));
+    lv_dropdown_set_options(context->retentionDropdown, "50 messages\n100 messages\n200 messages");
+    lv_obj_add_event_cb(context->retentionDropdown, onSmsSettingsChanged, LV_EVENT_VALUE_CHANGED, context);
+    context->retentionConfirmation = lv_obj_create(card);
+    lv_obj_remove_style_all(context->retentionConfirmation);
+    lv_obj_set_size(context->retentionConfirmation, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(context->retentionConfirmation, LV_FLEX_FLOW_COLUMN);
+    lv_obj_t* warning = lv_label_create(context->retentionConfirmation);
+    lv_obj_set_width(warning, LV_PCT(100));
+    lv_label_set_long_mode(warning, LV_LABEL_LONG_MODE_WRAP);
+    lv_label_set_text(warning, "Remove older eligible messages to lower the limit?");
+    row = lv_obj_create(context->retentionConfirmation);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_t* confirm = lv_button_create(row);
+    lv_label_set_text(lv_label_create(confirm), "Remove");
+    lv_obj_set_user_data(confirm, context);
+    lv_obj_add_event_cb(confirm, onRetentionConfirm, LV_EVENT_CLICKED, context);
+    lv_obj_t* cancel = lv_button_create(row);
+    lv_label_set_text(lv_label_create(cancel), "Cancel");
+    lv_obj_add_event_cb(cancel, onRetentionConfirm, LV_EVENT_CLICKED, context);
+    lvgl_grid_navigation_add(row);
+    context->retentionStatus = lv_label_create(card);
+    lv_obj_set_width(context->retentionStatus, LV_PCT(100));
+    lv_label_set_long_mode(context->retentionStatus, LV_LABEL_LONG_MODE_WRAP);
+
+    card = createSettingsCard(content, "Delete conversation");
+    context->deleteDropdown = lv_dropdown_create(card);
+    lv_obj_set_width(context->deleteDropdown, LV_PCT(100));
+    context->deleteButton = lv_button_create(card);
+    lv_label_set_text(lv_label_create(context->deleteButton), "Delete...");
+    lv_obj_add_event_cb(context->deleteButton, onDeleteRequested, LV_EVENT_CLICKED, context);
+    context->deleteConfirmation = lv_obj_create(card);
+    lv_obj_remove_style_all(context->deleteConfirmation);
+    lv_obj_set_size(context->deleteConfirmation, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(context->deleteConfirmation, LV_FLEX_FLOW_COLUMN);
+    context->deleteWarning = lv_label_create(context->deleteConfirmation);
+    lv_obj_set_width(context->deleteWarning, LV_PCT(100));
+    lv_label_set_long_mode(context->deleteWarning, LV_LABEL_LONG_MODE_WRAP);
+    row = lv_obj_create(context->deleteConfirmation);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    confirm = lv_button_create(row);
+    lv_label_set_text(lv_label_create(confirm), "Delete");
+    lv_obj_set_user_data(confirm, context);
+    lv_obj_add_event_cb(confirm, onDeleteConfirm, LV_EVENT_CLICKED, context);
+    cancel = lv_button_create(row);
+    lv_label_set_text(lv_label_create(cancel), "Cancel");
+    lv_obj_add_event_cb(cancel, onDeleteConfirm, LV_EVENT_CLICKED, context);
+    lvgl_grid_navigation_add(row);
+    context->deleteStatus = lv_label_create(card);
+    lv_obj_set_width(context->deleteStatus, LV_PCT(100));
+    lv_label_set_long_mode(context->deleteStatus, LV_LABEL_LONG_MODE_WRAP);
+    context->deleteChoicesRevision = UINT32_MAX;
+    context->settingsStatus = lv_label_create(content);
+    lv_obj_set_width(context->settingsStatus, LV_PCT(100));
+    lv_label_set_long_mode(context->settingsStatus, LV_LABEL_LONG_MODE_WRAP);
+    card = createSettingsCard(content, "Diagnostics");
+    context->diagnostics = lv_label_create(card);
+    lv_obj_set_width(context->diagnostics, LV_PCT(100));
+    lv_label_set_long_mode(context->diagnostics, LV_LABEL_LONG_MODE_WRAP);
+    refreshSettings(context);
 }
 
 void createThreadPage(lv_obj_t* parent, AppContext* context) {
@@ -576,17 +979,19 @@ void createComposePage(lv_obj_t* parent, AppContext* context) {
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBack, context);
     lv_obj_t* content = createContent(parent);
 
-    lv_obj_t* card = lvgl_card_create(content);
-    lv_obj_set_width(card, LV_PCT(100));
-    lv_obj_set_height(card, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_gap(card, LV_DPX(8), LV_STATE_DEFAULT);
-    lv_obj_set_scrollable(card, false);
+    if (context->status[0] != '\0') {
+        lv_obj_t* card = lvgl_card_create(content);
+        lv_obj_set_width(card, LV_PCT(100));
+        lv_obj_set_height(card, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_gap(card, LV_DPX(8), LV_STATE_DEFAULT);
+        lv_obj_set_scrollable(card, false);
 
-    lv_obj_t* status = lv_label_create(card);
-    lv_label_set_text(status, context->status);
-    lv_label_set_long_mode(status, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_width(status, LV_PCT(100));
+        lv_obj_t* status = lv_label_create(card);
+        lv_label_set_text(status, context->status);
+        lv_label_set_long_mode(status, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_width(status, LV_PCT(100));
+    }
 
     if (context->modem == nullptr) return;
 
@@ -640,6 +1045,9 @@ void createWidgets(lv_obj_t* parent, void* userData) {
             break;
         case Page::Compose:
             createComposePage(parent, context);
+            break;
+        case Page::Settings:
+            createSettingsPage(parent, context);
             break;
     }
 
