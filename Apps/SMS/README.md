@@ -1,25 +1,66 @@
 # SMS
 
-The SMS app lists conversations, shows a conversation as message bubbles with
+The SMS app lists conversations, shows a conversation as aligned message rows with
 a composer, and has a New SMS page behind the + button. The header resembles
 the Mesh app and has a signal indicator: bars show low (AT+CSQ RSSI 0-10),
 medium (11-20), or high (21-31) only when the SIM reports ready; crossed-out
 bars mean the modem, SIM readiness, or a signal reading is unavailable. Signal
-updates are polled about every 10 seconds while idle and can be delayed by
+updates are polled at the selected interval while idle and can be delayed by
 other modem work, so SIM changes may not appear immediately. Bars do not
 confirm network registration or SMS service. Modem and storage errors and
 nonempty send queues are shown as status messages. Sent messages appear as "Sending...", then normally;
 a message that could not be sent shows "Not sent". The UI does not claim
 delivery.
 
+The settings button beside + opens a modem power switch. Its setting is saved
+across reboots; the modem is enabled by default for a new installation. Saved
+conversations remain readable while it is off, but receiving and signal polls
+stop and new messages cannot be sent. Messages already queued wait in memory
+until the modem is on again; as before, the queue does not survive a reboot.
+An active send finishes before power is cut, which can take up to two minutes.
+The settings page reports pending changes and errors. If the saved setting
+cannot be read at startup, the module keeps the modem off and retries.
+
+The settings page also provides:
+
+- **Notifications**: Full preview (the default), Generic (neither sender nor
+  message is shown), or Off. Generic notifications still open the conversation.
+  Changes affect new notifications only; already posted previews remain visible
+  until dismissed. Receiving and history continue in all three modes.
+- **Receive and signal polling**: 10 (default), 30, 60 or 120 seconds. Longer
+  intervals reduce modem activity but delay detection. Modem work can delay polls.
+- **Retry rejected sends**: on by default, with a 30-second delay. Turning it
+  off marks rejected or definitely unsubmitted sends, including those waiting
+  for retry, "Not sent". An uncertain submission is never automatically retried.
+  Storage recovery is independent of this setting.
+- **Messages per conversation**: 50, 100 or 200 (default). Reducing the limit
+  requires confirmation and removes older eligible records in the background.
+  Records awaiting modem deletion and conversations with queued sends are
+  protected; trimming may be deferred until they are safe.
+- **Delete conversation**: select one conversation and confirm. Deletion is
+  refused while a send or modem deletion is pending for it. It runs in the
+  background and resumes after restart if interrupted. It is not secure erasure
+  of storage media.
+- **Diagnostics**: modem power, SIM readiness, signal, circuit and LTE
+  registration, and the last modem error. Unavailable or stale readings are
+  identified. Signal and registration do not guarantee SMS service.
+
+These settings are persistent and apply while the app is closed. The page shows
+pending writes and errors; failed writes are retried. If settings cannot be
+read, new notifications and automatic retries are paused until they are known,
+but reception and history continue. If an unfinished deletion cannot be read
+or completed, deletion is reported as unavailable; new sends and inbox polling
+may be held to avoid losing messages until storage recovers. Persistence and
+recovery depend on the filesystem and storage honoring `fsync` and rename.
+
 ## Conversations, receiving and notifications
 
 The modem module does the work, so it also runs while the app is closed:
 
-- **Receiving**: about every 10 seconds the module scans a bounded batch of
+- **Receiving**: at the selected interval the module scans a bounded batch of
   slots in the modem's preferred read/delete storage, saves each message,
   and only then deletes it there. A
-  notification with the sender and text is posted for every new message.
+  notification is posted for every new message unless notifications are off.
   This includes messages already in that store before installation, even if
   the app has never been opened.
   Tapping it starts the app on that conversation (when the app is already
@@ -27,10 +68,10 @@ The modem module does the work, so it also runs while the app is closed:
   are retried.
 - **Storage**: conversations are saved in the app's data directory
   (`<data>/appdata/julieff.sms/conversations`, one file per conversation) and
-  survive reboots. At most **200 messages are kept per conversation**: a new
-  message replaces the oldest. At most **32 conversations** are kept; a new
+  survive reboots. The selected retention limit is at most **200 messages per
+  conversation**. At most **32 conversations** are kept; a new
   one replaces the least recently active conversation.
-- **Unread** conversations are marked with `*` in the list until opened.
+- **Unread** conversations show a count and envelope in the list until opened.
 
 Limitations:
 
@@ -63,8 +104,8 @@ The modem driver is packaged as a separate kernel module binary in
 GPIO10 (MCU TX) and GPIO11 (MCU RX), and uses XL9555 P00/P10 for modem power
 and PWRKEY enable. The board does not expose a modem reset pin. The module
 initializes the modem at 115200 baud and exports a bounded, asynchronous send
-queue, the conversations and the signal state. Explicitly rejected and
-unsubmitted messages are retried while the module is running.
+queue, the conversations and diagnostics. Explicitly rejected and unsubmitted
+messages are retried while the module is running when retry is enabled.
 
 The app and modem module are built and installed together as one package. The
 app targets the 0.8.0-dev SDK and ESP32-S3 firmware.
