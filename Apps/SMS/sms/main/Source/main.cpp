@@ -66,7 +66,6 @@ struct AppContext {
     lv_obj_t* root = nullptr;
     lv_obj_t* signalBars[3] {};
     lv_obj_t* signalSlash = nullptr;
-    lv_obj_t* signalText = nullptr;
     lv_obj_t* modemStatusLabel = nullptr;
     lv_obj_t* listBox = nullptr;
     lv_obj_t* threadBox = nullptr;
@@ -109,9 +108,6 @@ void findModem(AppContext* context) {
         if (statusError == ERROR_NONE && modemStatus.initialized) {
             context->modem = modem;
             context->modemApi = api;
-            snprintf(context->status, sizeof(context->status),
-                     "A7682E ready. %u message(s) queued.",
-                     static_cast<unsigned>(modemStatus.queued_messages));
         } else {
             device_put(modem);
             snprintf(context->status, sizeof(context->status),
@@ -134,7 +130,6 @@ void clearWidgetPointers(AppContext* context) {
     context->root = nullptr;
     for (auto& bar : context->signalBars) bar = nullptr;
     context->signalSlash = nullptr;
-    context->signalText = nullptr;
     context->modemStatusLabel = nullptr;
     context->listBox = nullptr;
     context->threadBox = nullptr;
@@ -205,17 +200,17 @@ void refreshSignal(AppContext* context) {
         const error_t error = context->modemApi->get_status(context->modem, &status);
         if (error == ERROR_NONE && status.initialized) {
             signal = status.signal;
-            const int written = snprintf(context->status, sizeof(context->status),
-                                         "A7682E ready. %u message(s) queued.",
-                                         static_cast<unsigned>(status.queued_messages));
-            if (written > 0 && static_cast<size_t>(written) < sizeof(context->status)) {
-                if (!status.history_ready) {
-                    snprintf(context->status + written, sizeof(context->status) - written,
-                             " Conversation storage is not ready yet.");
-                } else if (status.storage_failed) {
-                    snprintf(context->status + written, sizeof(context->status) - written,
-                             " The last message could not be saved.");
-                }
+            context->status[0] = '\0';
+            if (!status.history_ready) {
+                snprintf(context->status, sizeof(context->status), "Conversation storage is not ready yet.");
+            } else if (status.storage_failed) {
+                snprintf(context->status, sizeof(context->status), "The last message could not be saved.");
+            }
+            if (status.queued_messages > 0) {
+                const size_t length = strlen(context->status);
+                snprintf(context->status + length, sizeof(context->status) - length,
+                         "%s%u message(s) queued.", length > 0 ? " " : "",
+                         static_cast<unsigned>(status.queued_messages));
             }
         } else if (error == ERROR_NONE) {
             snprintf(context->status, sizeof(context->status), "A7682E is not ready.");
@@ -225,16 +220,13 @@ void refreshSignal(AppContext* context) {
         }
     }
     lv_label_set_text(context->modemStatusLabel, context->status);
+    lv_obj_set_hidden(context->modemStatusLabel, context->status[0] == '\0');
     const unsigned bars = signal == A7682E_SIGNAL_UNAVAILABLE ? 3 : static_cast<unsigned>(signal);
     for (unsigned i = 0; i < 3; ++i) {
         lv_obj_set_style_bg_opa(context->signalBars[i], i < bars ? LV_OPA_COVER : LV_OPA_30,
                                 LV_STATE_DEFAULT);
     }
     lv_obj_set_hidden(context->signalSlash, signal != A7682E_SIGNAL_UNAVAILABLE);
-    const char* text = signal == A7682E_SIGNAL_LOW ? "Signal: low" :
-                       signal == A7682E_SIGNAL_MEDIUM ? "Signal: medium" :
-                       signal == A7682E_SIGNAL_HIGH ? "Signal: high" : "Signal unavailable";
-    lv_label_set_text(context->signalText, text);
 }
 
 // Fills the list again when a conversation changed
@@ -504,8 +496,6 @@ void createConversationsPage(lv_obj_t* parent, AppContext* context) {
     createHomeHeader(parent, context);
     lv_obj_t* content = createContent(parent);
 
-    context->signalText = lv_label_create(content);
-    lv_obj_set_width(context->signalText, LV_PCT(100));
     lv_obj_t* card = lvgl_card_create(content);
     lv_obj_set_width(card, LV_PCT(100));
     lv_obj_set_height(card, LV_SIZE_CONTENT);
@@ -576,17 +566,19 @@ void createComposePage(lv_obj_t* parent, AppContext* context) {
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBack, context);
     lv_obj_t* content = createContent(parent);
 
-    lv_obj_t* card = lvgl_card_create(content);
-    lv_obj_set_width(card, LV_PCT(100));
-    lv_obj_set_height(card, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_gap(card, LV_DPX(8), LV_STATE_DEFAULT);
-    lv_obj_set_scrollable(card, false);
+    if (context->status[0] != '\0') {
+        lv_obj_t* card = lvgl_card_create(content);
+        lv_obj_set_width(card, LV_PCT(100));
+        lv_obj_set_height(card, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_gap(card, LV_DPX(8), LV_STATE_DEFAULT);
+        lv_obj_set_scrollable(card, false);
 
-    lv_obj_t* status = lv_label_create(card);
-    lv_label_set_text(status, context->status);
-    lv_label_set_long_mode(status, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_width(status, LV_PCT(100));
+        lv_obj_t* status = lv_label_create(card);
+        lv_label_set_text(status, context->status);
+        lv_label_set_long_mode(status, LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_width(status, LV_PCT(100));
+    }
 
     if (context->modem == nullptr) return;
 

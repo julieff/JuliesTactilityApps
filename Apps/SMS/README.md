@@ -3,8 +3,12 @@
 The SMS app lists conversations, shows a conversation as message bubbles with
 a composer, and has a New SMS page behind the + button. The header resembles
 the Mesh app and has a signal indicator: bars show low (AT+CSQ RSSI 0-10),
-medium (11-20), or high (21-31); crossed-out bars mean the modem or a signal
-reading is unavailable. Sent messages appear as "Sending...", then normally;
+medium (11-20), or high (21-31) only when the SIM reports ready; crossed-out
+bars mean the modem, SIM readiness, or a signal reading is unavailable. Signal
+updates are polled about every 10 seconds while idle and can be delayed by
+other modem work, so SIM changes may not appear immediately. Bars do not
+confirm network registration or SMS service. Modem and storage errors and
+nonempty send queues are shown as status messages. Sent messages appear as "Sending...", then normally;
 a message that could not be sent shows "Not sent". The UI does not claim
 delivery.
 

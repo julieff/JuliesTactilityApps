@@ -19,8 +19,11 @@ module/device restart.
 The same worker, about every ten seconds while idle (a send or retry can delay
 it):
 
-- polls `AT+CSQ` and publishes low (RSSI 0-10), medium (11-20), high (21-31),
-  or unavailable (including RSSI 99 or a failed query);
+- checks `AT+CPIN?` and, when the SIM is ready, polls `AT+CSQ` and publishes
+  low (RSSI 0-10), medium (11-20), high (21-31), or unavailable. A missing,
+  locked, non-ready or unconfirmed SIM, RSSI 99, or a failed query produces
+  unavailable. SIM changes can take until the next poll (or longer while the
+  worker is busy) to appear; signal does not confirm network registration;
 - queries the preferred read/delete storage with `AT+CPMS?` and scans its
   slots with `AT+CMGR` in PDU mode. It saves each received message and only
   then deletes that slot with `AT+CMGD`. Initialization does not select SIM
@@ -75,3 +78,5 @@ loaded at boot.
 Host tests of the storage and the PDU parser: from `Apps/SMS`, run
 `g++ -std=c++17 -I a7682e-module/include -I a7682e-module/main/Source tests/HistoryTests.cpp`
 and execute the result.
+For SIM readiness and signal tests, compile `tests/SignalTests.cpp` with
+`g++ -std=c++17` and execute the result.

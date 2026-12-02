@@ -253,12 +253,12 @@ error_t initializeModem(Device* uart) {
         error_t error = ERROR_NONE;
         for (unsigned attempt = 0; attempt < attempts && !state.stopRequested.load(); ++attempt) {
             error = sendCommand(uart, commands[i], response, sizeof(response), pdMS_TO_TICKS(5000));
-            if (error == ERROR_NONE && (!simQuery || strstr(response, "+CPIN: READY") != nullptr)) {
+            if (error == ERROR_NONE && (!simQuery || a7682e_sim_is_ready(response))) {
                 break;
             }
             if (attempt + 1 < attempts) vTaskDelay(pdMS_TO_TICKS(2000));
         }
-        if (error != ERROR_NONE || (simQuery && strstr(response, "+CPIN: READY") == nullptr)) {
+        if (error != ERROR_NONE || (simQuery && !a7682e_sim_is_ready(response))) {
             LOG_W(TAG, "%s did not succeed (%s), modem replied: %s", commands[i],
                   error_to_string(error), response);
             // Status queries only report SIM/network state; sending is retried later
@@ -517,15 +517,25 @@ void handleOpenRequest() {
 }
 
 void pollSignal(ModemState* modem) {
-    char response[256] {};
-    const error_t error = sendCommand(modem->uart, "AT+CSQ", response,
-                                      sizeof(response), pdMS_TO_TICKS(5000));
-    const A7682eSignal signal = error == ERROR_NONE ?
-                                a7682e_signal_from_response(response) :
-                                A7682E_SIGNAL_UNAVAILABLE;
+    char simResponse[256] {};
+    char signalResponse[256] {};
+    const error_t simError = sendCommand(modem->uart, "AT+CPIN?", simResponse,
+                                         sizeof(simResponse), pdMS_TO_TICKS(5000));
+    if (simError != ERROR_NONE || !a7682e_sim_is_ready(simResponse)) {
+        modem->signal.store(A7682E_SIGNAL_UNAVAILABLE);
+        if (!modem->stopRequested.load()) {
+            LOG_W(TAG, "SIM not ready or query unavailable (%s): %s", error_to_string(simError), simResponse);
+        }
+        return;
+    }
+
+    const error_t error = sendCommand(modem->uart, "AT+CSQ", signalResponse,
+                                      sizeof(signalResponse), pdMS_TO_TICKS(5000));
+    const A7682eSignal signal = a7682e_signal_from_responses(
+        simResponse, error == ERROR_NONE ? signalResponse : nullptr);
     modem->signal.store(signal);
     if (signal == A7682E_SIGNAL_UNAVAILABLE && !modem->stopRequested.load()) {
-        LOG_W(TAG, "Signal query unavailable (%s): %s", error_to_string(error), response);
+        LOG_W(TAG, "Signal query unavailable (%s): %s", error_to_string(error), signalResponse);
     }
 }
 

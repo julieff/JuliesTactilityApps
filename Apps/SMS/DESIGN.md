@@ -9,8 +9,10 @@ notifications, so they work while the app is closed.
 - The Mesh-style SMS home header has a signal-bars indicator followed by a
   plus button that opens the new SMS composer. Back returns to the list and
   preserves the draft.
-- Crossed-out bars mean the modem or signal reading is unavailable. Low,
-  medium and high correspond to AT+CSQ RSSI 0-10, 11-20 and 21-31.
+- Crossed-out bars mean the modem, SIM readiness or signal reading is
+  unavailable. When the SIM is ready, low, medium and high correspond to
+  AT+CSQ RSSI 0-10, 11-20 and 21-31; they do not confirm registration. SIM
+  changes appear on the next signal poll, which can be delayed by modem work.
 - The conversation list shows the most recently active conversation first,
   with `*` for unread ones. A conversation opens as message bubbles with a
   composer; sending from the New SMS page opens the conversation.
