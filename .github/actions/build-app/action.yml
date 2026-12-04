@@ -1,0 +1,72 @@
+name: Build app
+
+inputs:
+  app_name:
+    description: App folder under Apps
+    required: true
+  save_cache:
+    description: Save the compiler cache
+    default: 'false'
+  upload_artifact:
+    description: Upload the built package
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: recursive
+        persist-credentials: false
+    - name: Restore compiler cache
+      uses: actions/cache/restore@v4
+      with:
+        path: .ccache
+        key: ccache-idf-v6.1-${{ github.run_id }}
+        restore-keys: ccache-idf-v6.1-
+    - name: Enable ARM emulation
+      uses: docker/setup-qemu-action@v3.7.0
+      with:
+        platforms: arm64
+    - name: Build
+      shell: bash
+      env:
+        APP_NAME: ${{ inputs.app_name }}
+      run: |
+        set -euo pipefail
+        docker run --rm --entrypoint cat docker:28.0.4-cli@sha256:2bccc79fc5fed23d876bf244fa5fbe78c54bf6b6145a9483604306fd797237d5 /usr/local/bin/docker > "$RUNNER_TEMP/docker"
+        chmod +x "$RUNNER_TEMP/docker"
+        docker run --rm \
+          -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
+          -v "$RUNNER_TEMP:$RUNNER_TEMP" \
+          -v "$RUNNER_TEMP/docker:/usr/local/bin/docker:ro" \
+          -v /var/run/docker.sock:/var/run/docker.sock \
+          -w "$GITHUB_WORKSPACE" \
+          -e HOME="$RUNNER_TEMP" \
+          -e APP_NAME \
+          espressif/idf:v6.1 \
+          /bin/bash -c '
+            set -e
+            git config --global --add safe.directory "$PWD"
+            export IDF_TARGET=
+            export TACTILITY_CCACHE_DIR="$PWD/.ccache"
+            root="$PWD"
+            cd "Apps/$APP_NAME"
+            python "$root/tt.py" app build
+            for d in "$TACTILITY_CCACHE_DIR"/*/; do
+              [ ! -d "$d" ] || ccache -d "$d" -s || true
+            done
+          '
+    - name: Save compiler cache
+      if: inputs.save_cache == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .ccache
+        key: ccache-idf-v6.1-${{ github.run_id }}
+    - name: Upload Artifact
+      if: inputs.upload_artifact == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.app_name }}
+        path: Apps/${{ inputs.app_name }}/build/*.app
+        retention-days: 30
