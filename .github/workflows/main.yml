@@ -8,7 +8,7 @@ on:
 
 jobs:
   Apps:
-    uses: TactilityProject/TactilityAppPublisher/.github/workflows/publish.yml@main
+    uses: ./.github/workflows/publish.yml
     permissions:
       contents: read
       pages: write

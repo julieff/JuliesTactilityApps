@@ -8,8 +8,7 @@
 #include <vector>
 
 #include <app/instance.h>
-#include <freertos/FreeRTOS.h>
-#include <freertos/task.h>
+#include <tactility/freertos/task.h>
 #include <lvgl/lvgl.h>
 #include <lvgl_window_manager/window_manager.h>
 

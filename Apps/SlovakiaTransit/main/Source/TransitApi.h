@@ -26,4 +26,6 @@ struct TransitResult {
 
 std::string transitUrl(const TransitRequest& request);
 TransitResult transitParse(const TransitRequest& request, const char* json);
-TransitResult transitFetch(const TransitRequest& request);
+using TransitFetchStopCheck = bool (*)(void* userData);
+TransitResult transitFetch(const TransitRequest& request, TransitFetchStopCheck shouldStop = nullptr,
+                           void* stopUserData = nullptr);
