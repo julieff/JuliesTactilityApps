@@ -3,6 +3,8 @@
 #include <cJSON.h>
 #ifdef ESP_PLATFORM
 #include <esp_http_client.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <sdkconfig.h>
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
 #include <esp_crt_bundle.h>
@@ -25,7 +27,7 @@ constexpr auto FETCH_TIMEOUT = std::chrono::seconds(20);
 using FetchClock = std::chrono::steady_clock;
 
 bool fetchShouldStop(FetchClock::time_point deadline, TransitFetchStopCheck shouldStop, void* stopUserData) {
-    return FetchClock::now() >= deadline || (shouldStop && shouldStop(stopUserData));
+    return (shouldStop && shouldStop(stopUserData)) || FetchClock::now() >= deadline;
 }
 
 std::string encode(const std::string& value) {
@@ -73,22 +75,15 @@ struct Response {
     std::string body;
     bool tooLarge = false;
     bool cancelled = false;
-    FetchClock::time_point deadline {};
-    TransitFetchStopCheck shouldStop = nullptr;
-    void* stopUserData = nullptr;
 };
 
 esp_err_t onHttpEvent(esp_http_client_event_t* event) {
     auto* response = static_cast<Response*>(event->user_data);
     if (event->event_id == HTTP_EVENT_ON_DATA && event->data_len > 0) {
-        if (fetchShouldStop(response->deadline, response->shouldStop, response->stopUserData)) {
-            response->cancelled = true;
-            return ESP_FAIL;
-        }
         size_t length = static_cast<size_t>(event->data_len);
         if (length > MAX_RESPONSE - response->body.size()) {
             response->tooLarge = true;
-            return ESP_FAIL;
+            return ESP_OK;
         }
         response->body.append(static_cast<const char*>(event->data), length);
     }
@@ -246,15 +241,13 @@ TransitResult transitFetch(const TransitRequest& request, TransitFetchStopCheck 
     const FetchClock::time_point deadline = FetchClock::now() + FETCH_TIMEOUT;
 #ifdef ESP_PLATFORM
     Response response;
-    response.deadline = deadline;
-    response.shouldStop = shouldStop;
-    response.stopUserData = stopUserData;
     std::string url = transitUrl(request);
     esp_http_client_config_t config {};
     config.url = url.c_str();
     config.timeout_ms = 20000;
     config.event_handler = onHttpEvent;
     config.user_data = &response;
+    config.is_async = true;
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
     config.crt_bundle_attach = esp_crt_bundle_attach;
 #else
@@ -262,7 +255,19 @@ TransitResult transitFetch(const TransitRequest& request, TransitFetchStopCheck 
 #endif
     esp_http_client_handle_t client = esp_http_client_init(&config);
     if (!client) return {"Could not create HTTPS client.", {}, {}};
-    esp_err_t error = esp_http_client_perform(client);
+    esp_err_t error = ESP_OK;
+    while (true) {
+        if (response.tooLarge ||
+            fetchShouldStop(deadline, shouldStop, stopUserData)) {
+            response.cancelled = true;
+            esp_http_client_cancel_request(client);
+            error = ESP_FAIL;
+            break;
+        }
+        error = esp_http_client_perform(client);
+        if (error != ESP_ERR_HTTP_EAGAIN) break;
+        vTaskDelay(1);
+    }
     int status = esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
     if (response.tooLarge) return {"Service response exceeds 96 KB.", {}, {}};

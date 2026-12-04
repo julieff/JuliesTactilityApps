@@ -24,7 +24,21 @@ runs:
         path: .ccache
         key: ccache-idf-v6.1-${{ github.run_id }}
         restore-keys: ccache-idf-v6.1-
+    - name: Detect Linux target
+      id: detect_linux
+      shell: bash
+      env:
+        APP_NAME: ${{ inputs.app_name }}
+      run: |
+        set -euo pipefail
+        platforms="$(sed -n 's/^target\.platforms=//p' "Apps/$APP_NAME/manifest.properties")"
+        if [[ ",$platforms," == *,linux-* ]] || [[ ",$platforms," == *,all,* ]]; then
+          echo "required=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "required=false" >> "$GITHUB_OUTPUT"
+        fi
     - name: Enable ARM emulation
+      if: steps.detect_linux.outputs.required == 'true'
       uses: docker/setup-qemu-action@v3.7.0
       with:
         platforms: arm64
@@ -34,13 +48,20 @@ runs:
         APP_NAME: ${{ inputs.app_name }}
       run: |
         set -euo pipefail
-        docker run --rm --entrypoint cat docker:28.0.4-cli@sha256:2bccc79fc5fed23d876bf244fa5fbe78c54bf6b6145a9483604306fd797237d5 /usr/local/bin/docker > "$RUNNER_TEMP/docker"
-        chmod +x "$RUNNER_TEMP/docker"
+        docker_args=(
+          -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE"
+          -v "$RUNNER_TEMP:$RUNNER_TEMP"
+        )
+        if [[ "${{ steps.detect_linux.outputs.required }}" == 'true' ]]; then
+          docker run --rm --entrypoint cat docker:28.0.4-cli@sha256:2bccc79fc5fed23d876bf244fa5fbe78c54bf6b6145a9483604306fd797237d5 /usr/local/bin/docker > "$RUNNER_TEMP/docker"
+          chmod +x "$RUNNER_TEMP/docker"
+          docker_args+=(
+            -v "$RUNNER_TEMP/docker:/usr/local/bin/docker:ro"
+            -v /var/run/docker.sock:/var/run/docker.sock
+          )
+        fi
         docker run --rm \
-          -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
-          -v "$RUNNER_TEMP:$RUNNER_TEMP" \
-          -v "$RUNNER_TEMP/docker:/usr/local/bin/docker:ro" \
-          -v /var/run/docker.sock:/var/run/docker.sock \
+          "${docker_args[@]}" \
           -w "$GITHUB_WORKSPACE" \
           -e HOME="$RUNNER_TEMP" \
           -e APP_NAME \

@@ -360,7 +360,7 @@ extern "C" int main(int argc, char* argv[]) {
             lvgl_unlock();
             FetchStopState fetchStop {&subscription, false};
             TransitResult result = transitFetch(request, fetchStopRequested, &fetchStop);
-            if (fetchStop.closed) {
+            if (fetchStopRequested(&fetchStop)) {
                 close = true;
                 break;
             }
