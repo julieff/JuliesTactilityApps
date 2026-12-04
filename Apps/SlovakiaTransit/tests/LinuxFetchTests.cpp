@@ -21,6 +21,8 @@ bool failAllocation = false;
 bool failOpen = false;
 bool freed = false;
 uint32_t timeout = 0;
+size_t readCount = 0;
+bool stopAfterRead = false;
 
 void reset(const std::string& body) {
     response = body;
@@ -32,6 +34,12 @@ void reset(const std::string& body) {
     failOpen = false;
     freed = false;
     timeout = 0;
+    readCount = 0;
+    stopAfterRead = false;
+}
+
+bool shouldStopFetch(void*) {
+    return stopAfterRead && readCount > 0;
 }
 }
 
@@ -46,6 +54,7 @@ error_t http_client_open(HttpClient*, const char* url) {
 int http_client_get_status_code(HttpClient*) { return status; }
 HttpClientFailure http_client_get_failure(HttpClient*) { return HTTP_CLIENT_FAILURE_PROTOCOL; }
 int http_client_read(HttpClient*, void* buffer, size_t size) {
+    ++readCount;
     if (position >= failAt) return -1;
     size_t count = std::min({size, response.size() - position, failAt - position});
     memcpy(buffer, response.data() + position, count);
@@ -97,4 +106,9 @@ int main() {
     reset("{");
     result = transitFetch(stops);
     assert(freed && result.message == "Invalid JSON response from the service.");
+
+    reset("[\"partial\"]");
+    stopAfterRead = true;
+    result = transitFetch(stops, shouldStopFetch);
+    assert(freed && readCount == 1 && result.message.find("Request failed.") == 0);
 }

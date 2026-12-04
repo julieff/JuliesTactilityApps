@@ -12,6 +12,7 @@
 #include <tactility/log.h>
 #endif
 
+#include <chrono>
 #include <cstdio>
 
 namespace {
@@ -19,6 +20,13 @@ namespace {
 constexpr size_t MAX_RESPONSE = 96 * 1024;
 constexpr size_t MAX_STOPS = 25;
 constexpr size_t MAX_CONNECTIONS = 25;
+constexpr auto FETCH_TIMEOUT = std::chrono::seconds(20);
+
+using FetchClock = std::chrono::steady_clock;
+
+bool fetchShouldStop(FetchClock::time_point deadline, TransitFetchStopCheck shouldStop, void* stopUserData) {
+    return FetchClock::now() >= deadline || (shouldStop && shouldStop(stopUserData));
+}
 
 std::string encode(const std::string& value) {
     static const char hex[] = "0123456789ABCDEF";
@@ -64,11 +72,19 @@ void optionalNonzeroNumber(std::string& output, const cJSON* object, const char*
 struct Response {
     std::string body;
     bool tooLarge = false;
+    bool cancelled = false;
+    FetchClock::time_point deadline {};
+    TransitFetchStopCheck shouldStop = nullptr;
+    void* stopUserData = nullptr;
 };
 
 esp_err_t onHttpEvent(esp_http_client_event_t* event) {
     auto* response = static_cast<Response*>(event->user_data);
     if (event->event_id == HTTP_EVENT_ON_DATA && event->data_len > 0) {
+        if (fetchShouldStop(response->deadline, response->shouldStop, response->stopUserData)) {
+            response->cancelled = true;
+            return ESP_FAIL;
+        }
         size_t length = static_cast<size_t>(event->data_len);
         if (length > MAX_RESPONSE - response->body.size()) {
             response->tooLarge = true;
@@ -226,9 +242,13 @@ TransitResult transitParse(const TransitRequest& request, const char* json) {
     return result;
 }
 
-TransitResult transitFetch(const TransitRequest& request) {
+TransitResult transitFetch(const TransitRequest& request, TransitFetchStopCheck shouldStop, void* stopUserData) {
+    const FetchClock::time_point deadline = FetchClock::now() + FETCH_TIMEOUT;
 #ifdef ESP_PLATFORM
     Response response;
+    response.deadline = deadline;
+    response.shouldStop = shouldStop;
+    response.stopUserData = stopUserData;
     std::string url = transitUrl(request);
     esp_http_client_config_t config {};
     config.url = url.c_str();
@@ -246,7 +266,10 @@ TransitResult transitFetch(const TransitRequest& request) {
     int status = esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
     if (response.tooLarge) return {"Service response exceeds 96 KB.", {}, {}};
-    if (error != ESP_OK) return {"Request failed. Check Wi-Fi, device time and HTTPS certificates.", {}, {}};
+    if (response.cancelled || error != ESP_OK ||
+        fetchShouldStop(deadline, shouldStop, stopUserData)) {
+        return {"Request failed. Check Wi-Fi, device time and HTTPS certificates.", {}, {}};
+    }
     if (status < 200 || status >= 300) {
         char message[100];
         snprintf(message, sizeof(message), "Service returned HTTP %d. Check your search and try again.", status);
@@ -259,10 +282,14 @@ TransitResult transitFetch(const TransitRequest& request) {
         LOG_E("SlovakiaTransit", "Could not allocate HTTPS client");
         return {"Could not create HTTPS client.", {}, {}};
     }
-    http_client_set_timeout(client, 20000);
+    http_client_set_timeout(client, std::chrono::duration_cast<std::chrono::milliseconds>(FETCH_TIMEOUT).count());
     const std::string url = transitUrl(request);
     if (http_client_open(client, url.c_str()) != ERROR_NONE) {
         LOG_E("SlovakiaTransit", "HTTPS request failed: %d", http_client_get_failure(client));
+        http_client_free(client);
+        return {"Request failed. Check network, device time and HTTPS certificates.", {}, {}};
+    }
+    if (fetchShouldStop(deadline, shouldStop, stopUserData)) {
         http_client_free(client);
         return {"Request failed. Check network, device time and HTTPS certificates.", {}, {}};
     }
@@ -276,7 +303,17 @@ TransitResult transitFetch(const TransitRequest& request) {
     std::string body;
     char buffer[1024];
     int count;
-    while ((count = http_client_read(client, buffer, sizeof(buffer))) > 0) {
+    while (true) {
+        if (fetchShouldStop(deadline, shouldStop, stopUserData)) {
+            http_client_free(client);
+            return {"Request failed. Check network, device time and HTTPS certificates.", {}, {}};
+        }
+        count = http_client_read(client, buffer, sizeof(buffer));
+        if (fetchShouldStop(deadline, shouldStop, stopUserData)) {
+            http_client_free(client);
+            return {"Request failed. Check network, device time and HTTPS certificates.", {}, {}};
+        }
+        if (count <= 0) break;
         if (static_cast<size_t>(count) > MAX_RESPONSE - body.size()) {
             LOG_E("SlovakiaTransit", "Service response exceeds 96 KB");
             http_client_free(client);

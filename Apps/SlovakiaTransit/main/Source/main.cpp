@@ -181,6 +181,20 @@ void onViewResults(lv_event_t* event) {
     showPage(static_cast<Context*>(lv_event_get_user_data(event)), Page::Results);
 }
 
+struct FetchStopState {
+    AppEventSubscription* subscription;
+    bool closed;
+};
+
+bool fetchStopRequested(void* userData) {
+    auto* state = static_cast<FetchStopState*>(userData);
+    AppEvent event {};
+    while (app_event_poll(state->subscription, &event) == ERROR_NONE) {
+        if (event.type == APP_EVENT_CLOSE) state->closed = true;
+    }
+    return state->closed;
+}
+
 lv_obj_t* addField(lv_obj_t* parent, const char* placeholder, const std::string& value, Context* ctx) {
     lv_obj_t* field = lv_textarea_create(parent);
     lv_obj_set_width(field, LV_PCT(100));
@@ -344,7 +358,12 @@ extern "C" int main(int argc, char* argv[]) {
             lvgl_lock();
             TransitRequest request = ctx.pending;
             lvgl_unlock();
-            TransitResult result = transitFetch(request);
+            FetchStopState fetchStop {&subscription, false};
+            TransitResult result = transitFetch(request, fetchStopRequested, &fetchStop);
+            if (fetchStop.closed) {
+                close = true;
+                break;
+            }
             if (request.kind == RequestKind::Connections) {
                 result.message = request.from + " -> " + request.to + "\n" + result.message;
             } else {

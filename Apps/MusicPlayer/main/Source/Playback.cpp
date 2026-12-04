@@ -31,6 +31,12 @@ constexpr uint16_t PLAYBACK_TASK_STACK_BYTES = 8192;
 constexpr uint8_t PLAYBACK_TASK_PRIORITY = 8;
 constexpr char PLAYBACK_TASK_NAME[] = "music-player";
 
+struct PcmFormat {
+    uint32_t sampleRate = 0;
+    uint8_t channels = 0;
+    uint8_t bitsPerSample = 0;
+};
+
 void setStatus(MusicPlayerContext* context, const std::string& status) {
     std::lock_guard lock(context->statusMutex);
     context->statusText = status;
@@ -135,7 +141,7 @@ bool writeDecoded(AudioStreamHandle stream, const uint8_t* data, size_t length, 
 bool playDecoded(MusicPlayerContext* context, Device* outputDevice, AudioStreamHandle* stream,
                  const uint8_t* decoded, size_t decodedSize, uint32_t sampleRate, uint8_t channels,
                  uint8_t bitsPerSample, const MusicResumeState& checkpoint, uint32_t* byteRate,
-                 uint64_t* bytesPlayed) {
+                 uint64_t* bytesPlayed, PcmFormat* activeFormat) {
     if (sampleRate == 0 || channels == 0 || bitsPerSample == 0 || bitsPerSample % 8 != 0) {
         LOG_E(MUSIC_PLAYER_TAG, "Invalid MP3 output format");
         setStatus(context, "Could not read MP3 format");
@@ -156,6 +162,14 @@ bool playDecoded(MusicPlayerContext* context, Device* outputDevice, AudioStreamH
         const uint32_t sampleSize = channels * (bitsPerSample / 8);
         *bytesPlayed = static_cast<uint64_t>(checkpoint.positionMillis) * *byteRate / 1000;
         *bytesPlayed -= *bytesPlayed % sampleSize;
+        activeFormat->sampleRate = sampleRate;
+        activeFormat->channels = channels;
+        activeFormat->bitsPerSample = bitsPerSample;
+    } else if (activeFormat->sampleRate != sampleRate || activeFormat->channels != channels ||
+               activeFormat->bitsPerSample != bitsPerSample) {
+        LOG_E(MUSIC_PLAYER_TAG, "MP3 output format changed during playback");
+        setStatus(context, "MP3 format changed during playback");
+        return false;
     }
     return *byteRate != 0 && writeDecoded(*stream, decoded, decodedSize, context, checkpoint, *byteRate, bytesPlayed);
 }
@@ -240,6 +254,15 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         return false;
     }
     mp3dec_init(decoder);
+    void* decoderWorkspace = memory_alloc(mp3dec_scratch_size());
+    if (decoderWorkspace == nullptr) {
+        LOG_E(MUSIC_PLAYER_TAG, "Could not allocate MP3 decoder workspace");
+        setStatus(context, "Out of memory");
+        memory_free(decoder);
+        device_put(outputDevice);
+        fclose(file);
+        return false;
+    }
 #endif
     size_t decodedSize = INITIAL_OUTPUT_BUFFER_SIZE;
     uint8_t* decoded = static_cast<uint8_t*>(memory_alloc(decodedSize));
@@ -250,6 +273,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         esp_audio_simple_dec_close(decoder);
 #else
         memory_free(decoder);
+        memory_free(decoderWorkspace);
 #endif
         device_put(outputDevice);
         fclose(file);
@@ -261,6 +285,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     uint64_t bytesPlayed = 0;
     uint32_t byteRate = 0;
     AudioStreamHandle stream = nullptr;
+    PcmFormat activeFormat {};
     bool success = true;
     bool reachedTarget = resumeTarget == 0;
     bool foundFrame = false;
@@ -334,7 +359,8 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
                     break;
                 }
                 if (!playDecoded(context, outputDevice, &stream, decoded, frame.decoded_size, info.sample_rate,
-                                 info.channel, info.bits_per_sample, checkpoint, &byteRate, &bytesPlayed)) {
+                                 info.channel, info.bits_per_sample, checkpoint, &byteRate, &bytesPlayed,
+                                 &activeFormat)) {
                     success = false;
                     break;
                 }
@@ -353,7 +379,8 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
 #else
         mp3dec_frame_info_t info {};
         const int samples = linuxMp3DecodeFrame(decoder, input.data(), inputLength,
-                                                reinterpret_cast<mp3d_sample_t*>(decoded), &info);
+                                                reinterpret_cast<mp3d_sample_t*>(decoded), &info,
+                                                decoderWorkspace);
         if (samples < 0) {
             LOG_E(MUSIC_PLAYER_TAG, "MP3 decode failed");
             setStatus(context, "MP3 decode failed");
@@ -361,7 +388,8 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         } else if (samples > 0 && reachedTarget) {
             const size_t decodedBytes = static_cast<size_t>(samples) * info.channels * sizeof(mp3d_sample_t);
             if (!playDecoded(context, outputDevice, &stream, decoded, decodedBytes, info.hz,
-                             static_cast<uint8_t>(info.channels), 16, checkpoint, &byteRate, &bytesPlayed)) {
+                             static_cast<uint8_t>(info.channels), 16, checkpoint, &byteRate, &bytesPlayed,
+                             &activeFormat)) {
                 success = false;
             } else {
                 wroteFrame = true;
@@ -403,6 +431,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     esp_audio_simple_dec_close(decoder);
 #else
     memory_free(decoder);
+    memory_free(decoderWorkspace);
 #endif
     memory_free(decoded);
     device_put(outputDevice);

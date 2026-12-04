@@ -26,4 +26,4 @@ The position is saved when paused, stopped, or the app closes, and approximately
 
 ## Linux decoder test
 
-Compile `tests/LinuxMp3DecoderTests.cpp` with `main/Source/LinuxMp3Decoder.cpp` on a Linux host and pass a non-silent MP3 with at least 81 frames as the argument. The test compares resumed PCM with uninterrupted decoding and checks invalid input.
+Compile `tests/LinuxMp3DecoderTests.cpp` with `main/Source/LinuxMp3Decoder.cpp` on a Linux host and pass an MP3 with at least 81 frames whose 81st frame contains a nonzero sample as the argument. The test compares resumed PCM with uninterrupted decoding and checks invalid input.

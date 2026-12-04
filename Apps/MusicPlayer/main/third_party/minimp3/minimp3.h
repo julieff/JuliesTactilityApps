@@ -7,6 +7,7 @@
     See <http://creativecommons.org/publicdomain/zero/1.0/>.
 */
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,6 +35,9 @@ typedef float mp3d_sample_t;
 void mp3dec_f32_to_s16(const float *in, int16_t *out, int num_samples);
 #endif /* MINIMP3_FLOAT_OUTPUT */
 int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_sample_t *pcm, mp3dec_frame_info_t *info);
+size_t mp3dec_scratch_size(void);
+int mp3dec_decode_frame_with_scratch(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_sample_t *pcm,
+                                      mp3dec_frame_info_t *info, void *scratch);
 
 #ifdef __cplusplus
 }
@@ -1256,7 +1260,9 @@ static int L3_restore_reservoir(mp3dec_t *h, bs_t *bs, mp3dec_scratch_t *s, int 
     int bytes_have = MINIMP3_MIN(h->reserv, main_data_begin);
     memcpy(s->maindata, h->reserv_buf + MINIMP3_MAX(0, h->reserv - main_data_begin), MINIMP3_MIN(h->reserv, main_data_begin));
     memcpy(s->maindata + bytes_have, bs->buf + bs->pos/8, frame_bytes);
-    bs_init(&s->bs, s->maindata, bytes_have + frame_bytes);
+    int main_data_bytes = bytes_have + frame_bytes;
+    memset(s->maindata + main_data_bytes, 0, sizeof(s->maindata) - main_data_bytes);
+    bs_init(&s->bs, s->maindata, main_data_bytes);
     return h->reserv >= main_data_begin;
 }
 
@@ -1305,10 +1311,10 @@ static void mp3d_DCT_II(float *grbuf, int n)
 #if HAVE_SIMD
     if (have_simd()) for (; k < n; k += 4)
     {
-        f4 t[4][8], *x;
+        f4 t[32], *x;
         float *y = grbuf + k;
 
-        for (x = t[0], i = 0; i < 8; i++, x++)
+        for (x = t, i = 0; i < 8; i++, x++)
         {
             f4 x0 = VLD(&y[i*18]);
             f4 x1 = VLD(&y[(15 - i)*18]);
@@ -1323,7 +1329,7 @@ static void mp3d_DCT_II(float *grbuf, int n)
             x[16] = VADD(t3, t2);
             x[24] = VMUL_S(VSUB(t3, t2), g_sec[3*i + 2]);
         }
-        for (x = t[0], i = 0; i < 4; i++, x += 8)
+        for (x = t, i = 0; i < 4; i++, x += 8)
         {
             f4 x0 = x[0], x1 = x[1], x2 = x[2], x3 = x[3], x4 = x[4], x5 = x[5], x6 = x[6], x7 = x[7], xt;
             xt = VSUB(x0, x7); x0 = VADD(x0, x7);
@@ -1359,31 +1365,31 @@ static void mp3d_DCT_II(float *grbuf, int n)
 #endif /* HAVE_SSE */
             for (i = 0; i < 7; i++, y += 4*18)
             {
-                f4 s = VADD(t[3][i], t[3][i + 1]);
-                VSAVE2(0, t[0][i]);
-                VSAVE2(1, VADD(t[2][i], s));
-                VSAVE2(2, VADD(t[1][i], t[1][i + 1]));
-                VSAVE2(3, VADD(t[2][1 + i], s));
+                f4 s = VADD(t[24 + i], t[25 + i]);
+                VSAVE2(0, t[i]);
+                VSAVE2(1, VADD(t[16 + i], s));
+                VSAVE2(2, VADD(t[8 + i], t[9 + i]));
+                VSAVE2(3, VADD(t[17 + i], s));
             }
-            VSAVE2(0, t[0][7]);
-            VSAVE2(1, VADD(t[2][7], t[3][7]));
-            VSAVE2(2, t[1][7]);
-            VSAVE2(3, t[3][7]);
+            VSAVE2(0, t[7]);
+            VSAVE2(1, VADD(t[23], t[31]));
+            VSAVE2(2, t[15]);
+            VSAVE2(3, t[31]);
         } else
         {
 #define VSAVE4(i, v) VSTORE(&y[i*18], v)
             for (i = 0; i < 7; i++, y += 4*18)
             {
-                f4 s = VADD(t[3][i], t[3][i + 1]);
-                VSAVE4(0, t[0][i]);
-                VSAVE4(1, VADD(t[2][i], s));
-                VSAVE4(2, VADD(t[1][i], t[1][i + 1]));
-                VSAVE4(3, VADD(t[2][1 + i], s));
+                f4 s = VADD(t[24 + i], t[25 + i]);
+                VSAVE4(0, t[i]);
+                VSAVE4(1, VADD(t[16 + i], s));
+                VSAVE4(2, VADD(t[8 + i], t[9 + i]));
+                VSAVE4(3, VADD(t[17 + i], s));
             }
-            VSAVE4(0, t[0][7]);
-            VSAVE4(1, VADD(t[2][7], t[3][7]));
-            VSAVE4(2, t[1][7]);
-            VSAVE4(3, t[3][7]);
+            VSAVE4(0, t[7]);
+            VSAVE4(1, VADD(t[23], t[31]));
+            VSAVE4(2, t[15]);
+            VSAVE4(3, t[31]);
         }
     } else
 #endif /* HAVE_SIMD */
@@ -1392,9 +1398,9 @@ static void mp3d_DCT_II(float *grbuf, int n)
 #else /* MINIMP3_ONLY_SIMD */
     for (; k < n; k++)
     {
-        float t[4][8], *x, *y = grbuf + k;
+        float t[32], *x, *y = grbuf + k;
 
-        for (x = t[0], i = 0; i < 8; i++, x++)
+        for (x = t, i = 0; i < 8; i++, x++)
         {
             float x0 = y[i*18];
             float x1 = y[(15 - i)*18];
@@ -1409,7 +1415,7 @@ static void mp3d_DCT_II(float *grbuf, int n)
             x[16] = t3 + t2;
             x[24] = (t3 - t2)*g_sec[3*i + 2];
         }
-        for (x = t[0], i = 0; i < 4; i++, x += 8)
+        for (x = t, i = 0; i < 4; i++, x += 8)
         {
             float x0 = x[0], x1 = x[1], x2 = x[2], x3 = x[3], x4 = x[4], x5 = x[5], x6 = x[6], x7 = x[7], xt;
             xt = x0 - x7; x0 += x7;
@@ -1438,15 +1444,15 @@ static void mp3d_DCT_II(float *grbuf, int n)
         }
         for (i = 0; i < 7; i++, y += 4*18)
         {
-            y[0*18] = t[0][i];
-            y[1*18] = t[2][i] + t[3][i] + t[3][i + 1];
-            y[2*18] = t[1][i] + t[1][i + 1];
-            y[3*18] = t[2][i + 1] + t[3][i] + t[3][i + 1];
+            y[0*18] = t[i];
+            y[1*18] = t[16 + i] + t[24 + i] + t[25 + i];
+            y[2*18] = t[8 + i] + t[9 + i];
+            y[3*18] = t[17 + i] + t[24 + i] + t[25 + i];
         }
-        y[0*18] = t[0][7];
-        y[1*18] = t[2][7] + t[3][7];
-        y[2*18] = t[1][7];
-        y[3*18] = t[3][7];
+        y[0*18] = t[7];
+        y[1*18] = t[23] + t[31];
+        y[2*18] = t[15];
+        y[3*18] = t[31];
     }
 #endif /* MINIMP3_ONLY_SIMD */
 }
@@ -1799,13 +1805,23 @@ void mp3dec_init(mp3dec_t *dec)
  *             number of consumed (or skippable) bytes, even when 0 is returned
  * @return number of PCM samples per channel, or 0 on error/EOF
  */
-int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_sample_t *pcm, mp3dec_frame_info_t *info)
+size_t mp3dec_scratch_size(void)
+{
+    return sizeof(mp3dec_scratch_t);
+}
+
+int mp3dec_decode_frame_with_scratch(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_sample_t *pcm,
+                                     mp3dec_frame_info_t *info, void *workspace)
 {
     int i = 0, igr, frame_size = 0, success = 1;
     const uint8_t *hdr;
     bs_t bs_frame[1];
-    mp3dec_scratch_t scratch;
-    memset(scratch.ist_pos, 0, sizeof(scratch.ist_pos)); /* avoid use-of-uninitialized-value (scfsi reuse) */
+    mp3dec_scratch_t *scratch = (mp3dec_scratch_t *)workspace;
+    if (!scratch)
+    {
+        return 0;
+    }
+    memset(scratch->ist_pos, 0, sizeof(scratch->ist_pos)); /* avoid use-of-uninitialized-value (scfsi reuse) */
 
     if (mp3_bytes > 4 && dec->header[0] == 0xff && hdr_compare(dec->header, mp3))
     {
@@ -1848,23 +1864,23 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
 
     if (info->layer == 3)
     {
-        int main_data_begin = L3_read_side_info(bs_frame, scratch.gr_info, hdr);
+        int main_data_begin = L3_read_side_info(bs_frame, scratch->gr_info, hdr);
         if (main_data_begin < 0 || bs_frame->pos > bs_frame->limit)
         {
             mp3dec_init(dec);
             return 0;
         }
-        success = L3_restore_reservoir(dec, bs_frame, &scratch, main_data_begin);
+        success = L3_restore_reservoir(dec, bs_frame, scratch, main_data_begin);
         if (success)
         {
             for (igr = 0; igr < (HDR_TEST_MPEG1(hdr) ? 2 : 1); igr++, pcm += 576*info->channels)
             {
-                memset(scratch.grbuf, 0, sizeof(scratch.grbuf));
-                L3_decode(dec, &scratch, scratch.gr_info + igr*info->channels, info->channels);
-                mp3d_synth_granule(dec->qmf_state, scratch.grbuf[0], 18, info->channels, pcm, scratch.syn[0]);
+                memset(scratch->grbuf, 0, sizeof(scratch->grbuf));
+                L3_decode(dec, scratch, scratch->gr_info + igr*info->channels, info->channels);
+                mp3d_synth_granule(dec->qmf_state, scratch->grbuf[0], 18, info->channels, pcm, scratch->syn[0]);
             }
         }
-        L3_save_reservoir(dec, &scratch);
+        L3_save_reservoir(dec, scratch);
     } else
     {
 #ifdef MINIMP3_ONLY_MP3
@@ -1873,15 +1889,15 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
         L12_scale_info sci[1];
         L12_read_scale_info(hdr, bs_frame, sci);
 
-        memset(scratch.grbuf, 0, sizeof(scratch.grbuf));
+        memset(scratch->grbuf, 0, sizeof(scratch->grbuf));
         for (i = 0, igr = 0; igr < 3; igr++)
         {
-            if (12 == (i += L12_dequantize_granule(scratch.grbuf[0] + i, bs_frame, sci, info->layer | 1)))
+            if (12 == (i += L12_dequantize_granule(scratch->grbuf[0] + i, bs_frame, sci, info->layer | 1)))
             {
                 i = 0;
-                L12_apply_scf_384(sci, sci->scf + igr, scratch.grbuf[0]);
-                mp3d_synth_granule(dec->qmf_state, scratch.grbuf[0], 12, info->channels, pcm, scratch.syn[0]);
-                memset(scratch.grbuf, 0, sizeof(scratch.grbuf));
+                L12_apply_scf_384(sci, sci->scf + igr, scratch->grbuf[0]);
+                mp3d_synth_granule(dec->qmf_state, scratch->grbuf[0], 12, info->channels, pcm, scratch->syn[0]);
+                memset(scratch->grbuf, 0, sizeof(scratch->grbuf));
                 pcm += 384*info->channels;
             }
             if (bs_frame->pos > bs_frame->limit)
@@ -1893,6 +1909,12 @@ int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_s
 #endif /* MINIMP3_ONLY_MP3 */
     }
     return success*hdr_frame_samples(dec->header);
+}
+
+int mp3dec_decode_frame(mp3dec_t *dec, const uint8_t *mp3, int mp3_bytes, mp3d_sample_t *pcm, mp3dec_frame_info_t *info)
+{
+    mp3dec_scratch_t scratch;
+    return mp3dec_decode_frame_with_scratch(dec, mp3, mp3_bytes, pcm, info, &scratch);
 }
 
 #ifdef MINIMP3_FLOAT_OUTPUT
