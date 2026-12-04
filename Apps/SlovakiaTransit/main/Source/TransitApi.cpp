@@ -1,10 +1,15 @@
 #include "TransitApi.h"
 
 #include <cJSON.h>
+#ifdef ESP_PLATFORM
 #include <esp_http_client.h>
 #include <sdkconfig.h>
 #if CONFIG_MBEDTLS_CERTIFICATE_BUNDLE
 #include <esp_crt_bundle.h>
+#endif
+#else
+#include <http/client.h>
+#include <tactility/log.h>
 #endif
 
 #include <cstdio>
@@ -55,6 +60,7 @@ void optionalNonzeroNumber(std::string& output, const cJSON* object, const char*
     }
 }
 
+#ifdef ESP_PLATFORM
 struct Response {
     std::string body;
     bool tooLarge = false;
@@ -72,6 +78,7 @@ esp_err_t onHttpEvent(esp_http_client_event_t* event) {
     }
     return ESP_OK;
 }
+#endif
 
 } // namespace
 
@@ -220,6 +227,7 @@ TransitResult transitParse(const TransitRequest& request, const char* json) {
 }
 
 TransitResult transitFetch(const TransitRequest& request) {
+#ifdef ESP_PLATFORM
     Response response;
     std::string url = transitUrl(request);
     esp_http_client_config_t config {};
@@ -245,4 +253,43 @@ TransitResult transitFetch(const TransitRequest& request) {
         return {message, {}, {}};
     }
     return transitParse(request, response.body.c_str());
+#else
+    HttpClient* client = http_client_alloc();
+    if (!client) {
+        LOG_E("SlovakiaTransit", "Could not allocate HTTPS client");
+        return {"Could not create HTTPS client.", {}, {}};
+    }
+    http_client_set_timeout(client, 20000);
+    const std::string url = transitUrl(request);
+    if (http_client_open(client, url.c_str()) != ERROR_NONE) {
+        LOG_E("SlovakiaTransit", "HTTPS request failed: %d", http_client_get_failure(client));
+        http_client_free(client);
+        return {"Request failed. Check network, device time and HTTPS certificates.", {}, {}};
+    }
+    const int status = http_client_get_status_code(client);
+    if (status < 200 || status >= 300) {
+        http_client_free(client);
+        char message[100];
+        snprintf(message, sizeof(message), "Service returned HTTP %d. Check your search and try again.", status);
+        return {message, {}, {}};
+    }
+    std::string body;
+    char buffer[1024];
+    int count;
+    while ((count = http_client_read(client, buffer, sizeof(buffer))) > 0) {
+        if (static_cast<size_t>(count) > MAX_RESPONSE - body.size()) {
+            LOG_E("SlovakiaTransit", "Service response exceeds 96 KB");
+            http_client_free(client);
+            return {"Service response exceeds 96 KB.", {}, {}};
+        }
+        body.append(buffer, static_cast<size_t>(count));
+    }
+    if (count < 0) {
+        LOG_E("SlovakiaTransit", "HTTPS response read failed: %d", http_client_get_failure(client));
+        http_client_free(client);
+        return {"Request failed. Check network, device time and HTTPS certificates.", {}, {}};
+    }
+    http_client_free(client);
+    return transitParse(request, body.c_str());
+#endif
 }

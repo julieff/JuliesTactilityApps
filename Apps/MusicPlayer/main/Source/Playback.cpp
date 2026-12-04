@@ -5,10 +5,15 @@
 #include <tactility/device.h>
 #include <tactility/drivers/audio_codec.h>
 #include <tactility/drivers/audio_stream.h>
-#include <tactility/esp_audio_simple_dec.h>
 #include <tactility/log.h>
 #include <tactility/memory.h>
 #include <tactility/preferences.h>
+
+#ifdef ESP_PLATFORM
+#include <tactility/esp_audio_simple_dec.h>
+#else
+#include "LinuxMp3Decoder.h"
+#endif
 
 #include <array>
 #include <climits>
@@ -127,6 +132,34 @@ bool writeDecoded(AudioStreamHandle stream, const uint8_t* data, size_t length, 
     return offset == length;
 }
 
+bool playDecoded(MusicPlayerContext* context, Device* outputDevice, AudioStreamHandle* stream,
+                 const uint8_t* decoded, size_t decodedSize, uint32_t sampleRate, uint8_t channels,
+                 uint8_t bitsPerSample, const MusicResumeState& checkpoint, uint32_t* byteRate,
+                 uint64_t* bytesPlayed) {
+    if (sampleRate == 0 || channels == 0 || bitsPerSample == 0 || bitsPerSample % 8 != 0) {
+        LOG_E(MUSIC_PLAYER_TAG, "Invalid MP3 output format");
+        setStatus(context, "Could not read MP3 format");
+        return false;
+    }
+    if (*stream == nullptr) {
+        AudioStreamConfig config {};
+        config.sample_rate = sampleRate;
+        config.bits_per_sample = bitsPerSample;
+        config.channels = channels;
+        const error_t error = audio_stream_open_output(outputDevice, &config, stream);
+        if (error != ERROR_NONE) {
+            LOG_E(MUSIC_PLAYER_TAG, "Audio output open failed: %d", error);
+            setStatus(context, "Cannot open audio output");
+            return false;
+        }
+        *byteRate = sampleRate * channels * (bitsPerSample / 8);
+        const uint32_t sampleSize = channels * (bitsPerSample / 8);
+        *bytesPlayed = static_cast<uint64_t>(checkpoint.positionMillis) * *byteRate / 1000;
+        *bytesPlayed -= *bytesPlayed % sampleSize;
+    }
+    return *byteRate != 0 && writeDecoded(*stream, decoded, decodedSize, context, checkpoint, *byteRate, bytesPlayed);
+}
+
 bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     FILE* file = fopen(track.path.c_str(), "rb");
     if (file == nullptr) {
@@ -184,6 +217,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         return false;
     }
 
+#ifdef ESP_PLATFORM
     esp_audio_simple_dec_cfg_t decoderConfig {};
     decoderConfig.dec_type = ESP_AUDIO_SIMPLE_DEC_TYPE_MP3;
     decoderConfig.use_frame_dec = true;
@@ -196,12 +230,27 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         fclose(file);
         return false;
     }
+#else
+    auto* decoder = static_cast<mp3dec_t*>(memory_alloc(sizeof(mp3dec_t)));
+    if (decoder == nullptr) {
+        LOG_E(MUSIC_PLAYER_TAG, "Could not allocate MP3 decoder");
+        setStatus(context, "Out of memory");
+        device_put(outputDevice);
+        fclose(file);
+        return false;
+    }
+    mp3dec_init(decoder);
+#endif
     size_t decodedSize = INITIAL_OUTPUT_BUFFER_SIZE;
     uint8_t* decoded = static_cast<uint8_t*>(memory_alloc(decodedSize));
     if (decoded == nullptr) {
         setStatus(context, "Out of memory");
         LOG_E(MUSIC_PLAYER_TAG, "Could not allocate MP3 decode output");
+#ifdef ESP_PLATFORM
         esp_audio_simple_dec_close(decoder);
+#else
+        memory_free(decoder);
+#endif
         device_put(outputDevice);
         fclose(file);
         return false;
@@ -241,10 +290,11 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         if (frameOffset >= resumeTarget) reachedTarget = true;
         history.add(frameOffset);
 
+        bool wroteFrame = false;
+#ifdef ESP_PLATFORM
         esp_audio_simple_dec_raw_t raw {};
         raw.buffer = input.data();
         raw.len = static_cast<uint32_t>(inputLength);
-        bool wroteFrame = false;
         while (raw.len > 0 && !shouldStop(context)) {
             esp_audio_simple_dec_out_t frame {};
             frame.buffer = decoded;
@@ -283,25 +333,8 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
                     success = false;
                     break;
                 }
-                if (stream == nullptr) {
-                    AudioStreamConfig config {};
-                    config.sample_rate = info.sample_rate;
-                    config.bits_per_sample = info.bits_per_sample;
-                    config.channels = info.channel;
-                    const error_t error = audio_stream_open_output(outputDevice, &config, &stream);
-                    if (error != ERROR_NONE) {
-                        LOG_E(MUSIC_PLAYER_TAG, "Audio output open failed: %d", error);
-                        setStatus(context, "Cannot open audio output");
-                        success = false;
-                        break;
-                    }
-                    byteRate = info.sample_rate * info.channel * (info.bits_per_sample / 8);
-                    const uint32_t sampleSize = info.channel * (info.bits_per_sample / 8);
-                    bytesPlayed = static_cast<uint64_t>(checkpoint.positionMillis) * byteRate / 1000;
-                    if (sampleSize != 0) bytesPlayed -= bytesPlayed % sampleSize;
-                }
-                if (byteRate == 0 ||
-                    !writeDecoded(stream, decoded, frame.decoded_size, context, checkpoint, byteRate, &bytesPlayed)) {
+                if (!playDecoded(context, outputDevice, &stream, decoded, frame.decoded_size, info.sample_rate,
+                                 info.channel, info.bits_per_sample, checkpoint, &byteRate, &bytesPlayed)) {
                     success = false;
                     break;
                 }
@@ -317,6 +350,24 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
             raw.buffer += raw.consumed;
             raw.len -= raw.consumed;
         }
+#else
+        mp3dec_frame_info_t info {};
+        const int samples = linuxMp3DecodeFrame(decoder, input.data(), inputLength,
+                                                reinterpret_cast<mp3d_sample_t*>(decoded), &info);
+        if (samples < 0) {
+            LOG_E(MUSIC_PLAYER_TAG, "MP3 decode failed");
+            setStatus(context, "MP3 decode failed");
+            success = false;
+        } else if (samples > 0 && reachedTarget) {
+            const size_t decodedBytes = static_cast<size_t>(samples) * info.channels * sizeof(mp3d_sample_t);
+            if (!playDecoded(context, outputDevice, &stream, decoded, decodedBytes, info.hz,
+                             static_cast<uint8_t>(info.channels), 16, checkpoint, &byteRate, &bytesPlayed)) {
+                success = false;
+            } else {
+                wroteFrame = true;
+            }
+        }
+#endif
         if (!success || shouldStop(context)) break;
         if (!wroteFrame) continue;
         const long nextOffset = ftell(file);
@@ -331,6 +382,13 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         saveResumeState(context, &checkpoint, false);
     }
 
+#ifndef ESP_PLATFORM
+    if (success && !shouldStop(context) && stream == nullptr && (resumeTarget == 0 || reachedTarget)) {
+        LOG_E(MUSIC_PLAYER_TAG, "MP3 contains no decodable audio");
+        setStatus(context, "MP3 decode failed");
+        success = false;
+    }
+#endif
     if (success && !shouldStop(context)) {
         context->resume = {};
         saveResumeState(context, nullptr, true);
@@ -341,7 +399,11 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         const error_t error = audio_stream_close(stream);
         if (error != ERROR_NONE) LOG_W(MUSIC_PLAYER_TAG, "Audio output close failed: %d", error);
     }
+#ifdef ESP_PLATFORM
     esp_audio_simple_dec_close(decoder);
+#else
+    memory_free(decoder);
+#endif
     memory_free(decoded);
     device_put(outputDevice);
     fclose(file);
