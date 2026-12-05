@@ -25,6 +25,7 @@ namespace {
 constexpr size_t MAX_RESPONSE = 96 * 1024;
 constexpr size_t MAX_STOPS = 25;
 constexpr size_t MAX_CONNECTIONS = 25;
+constexpr size_t MAX_CONNECTION_DETAILS = 64;
 constexpr auto FETCH_TIMEOUT = std::chrono::seconds(20);
 
 using FetchClock = std::chrono::steady_clock;
@@ -113,6 +114,8 @@ struct TransitConnectionFields {
     std::vector<TransitLeg> legs;
     std::vector<TransitTransfer> transfers;
     bool legsValid = false;
+    bool legsTruncated = false;
+    bool transfersTruncated = false;
 };
 
 bool readStringField(JsonReader* reader, std::string& output) {
@@ -127,6 +130,11 @@ bool parseLegs(JsonReader* reader, TransitConnectionFields& fields) {
     const char* key;
     size_t keyLength;
     while (json_reader_next_item(reader)) {
+        if (fields.legs.size() == MAX_CONNECTION_DETAILS) {
+            fields.legsTruncated = true;
+            json_reader_skip(reader);
+            continue;
+        }
         if (json_reader_peek(reader) != JSON_TYPE_OBJECT) {
             json_reader_skip(reader);
             TransitLeg invalidLeg;
@@ -189,6 +197,11 @@ bool parseTransfers(JsonReader* reader, TransitConnectionFields& fields) {
     const char* key;
     size_t keyLength;
     while (json_reader_next_item(reader)) {
+        if (fields.transfers.size() == MAX_CONNECTION_DETAILS) {
+            fields.transfersTruncated = true;
+            json_reader_skip(reader);
+            continue;
+        }
         if (json_reader_peek(reader) != JSON_TYPE_OBJECT) {
             json_reader_skip(reader);
             TransitTransfer invalidTransfer;
@@ -379,6 +392,9 @@ TransitConnection renderConnection(TransitConnectionFields& fields) {
         optional(connection.details, transfer.wait, "\nWait: ");
         connection.details += "\n";
     }
+    if (fields.legsTruncated || fields.transfersTruncated) {
+        connection.details += "\nAdditional leg or transfer details were omitted.\n";
+    }
     return connection;
 }
 
@@ -457,6 +473,7 @@ TransitResult transitParse(const TransitRequest& request, const char* json) {
     }
 
     std::string serviceError;
+    std::vector<TransitConnectionFields> parsedConnections;
     size_t connectionCount = 0;
     bool expectedResponse = false;
     bool errorSeen = false;
@@ -475,8 +492,13 @@ TransitResult transitParse(const TransitRequest& request, const char* json) {
                 } else {
                     json_reader_skip(&reader);
                 }
+                if (!serviceError.empty()) parsedConnections.clear();
             } else if (!connectionsSeen && keyEquals(key, keyLength, "connections")) {
                 connectionsSeen = true;
+                if (!serviceError.empty()) {
+                    json_reader_skip(&reader);
+                    continue;
+                }
                 if (json_reader_peek(&reader) != JSON_TYPE_ARRAY ||
                     !json_reader_enter_array(&reader)) {
                     json_reader_skip(&reader);
@@ -485,16 +507,17 @@ TransitResult transitParse(const TransitRequest& request, const char* json) {
                 connectionsArray = true;
                 while (json_reader_next_item(&reader)) {
                     ++connectionCount;
-                    if (result.connections.size() == MAX_CONNECTIONS) {
+                    if (!expectedResponse || parsedConnections.size() == MAX_CONNECTIONS) {
                         json_reader_skip(&reader);
                         continue;
                     }
                     TransitConnectionFields fields;
                     if (!parseConnection(&reader, fields)) {
                         expectedResponse = false;
+                        parsedConnections.clear();
                         continue;
                     }
-                    result.connections.push_back(renderConnection(fields));
+                    parsedConnections.push_back(std::move(fields));
                 }
             }
         }
@@ -516,6 +539,10 @@ TransitResult transitParse(const TransitRequest& request, const char* json) {
     } else if (connectionCount == 0) {
         result.message = "No connections found.";
     } else {
+        result.connections.reserve(parsedConnections.size());
+        for (auto& fields : parsedConnections) {
+            result.connections.push_back(renderConnection(fields));
+        }
         result.message = "Verify times and transfers on CP.sk; this unofficial service can make mistakes.";
         if (connectionCount > MAX_CONNECTIONS) {
             result.message += " Showing the first 25.";

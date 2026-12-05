@@ -84,10 +84,25 @@ int main() {
     result = transitFetch(connections);
     assert(freed && result.connections.empty() && result.message == "Service error: Maintenance");
 
+    reset("{\"connections\":[{\"date\":\"2026-12-04\"}],\"error\":\"Maintenance\"}");
+    result = transitFetch(connections);
+    assert(freed && result.connections.empty() && result.message == "Service error: Maintenance");
+
     reset("{\"connections\":[{}]}");
     result = transitFetch(connections);
     assert(freed && result.connections.size() == 1 &&
            result.connections[0].details.find("Leg details unavailable.") != std::string::npos);
+
+    std::string manyLegs = "{\"connections\":[{\"legs\":[";
+    for (size_t index = 0; index <= 64; ++index) {
+        if (index > 0) manyLegs += ",";
+        manyLegs += "{\"line\":\"R\"}";
+    }
+    manyLegs += "]}]}";
+    result = transitParse(connections, manyLegs.c_str());
+    assert(result.connections.size() == 1 &&
+           result.connections[0].details.find("Additional leg or transfer details were omitted.") !=
+               std::string::npos);
 
     reset("{\"connections\":[false]}");
     result = transitFetch(connections);
