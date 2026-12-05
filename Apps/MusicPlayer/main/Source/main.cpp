@@ -3,6 +3,7 @@
 #include <app/event.h>
 #include <app/scheduler.h>
 
+#include <lvgl/lvgl.h>
 #include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/check.h>
@@ -66,8 +67,8 @@ int main(int argc, char* argv[]) {
         task_event_group_wait_any(&eventGroup, nullptr, portMAX_DELAY);
         AppEvent event {};
         while (app_event_poll(&subscription, &event) == ERROR_NONE) {
-            if (event.type == APP_EVENT_RESULT && context.folderPickerInstanceId != 0) {
-                musicPlayerHandleFolderPickerResult(&context, event.result.result);
+            if (event.type == APP_EVENT_RESULT) {
+                musicPlayerHandleFolderPickerResult(&context, event.result.launch_id, event.result.result);
             } else if (event.type == APP_EVENT_CLOSE) {
                 shouldClose = true;
                 break;
@@ -75,7 +76,12 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    musicPlayerStopFolderPicker(&context);
+    lvgl_lock();
+    context.folderPickerClosing = true;
+    lvgl_unlock();
+    while (!musicPlayerStopFolderPicker(&context)) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
     window_manager_remove(context.window);
     context.shutdown.store(true);
     musicPlayerRequestStop(&context);

@@ -21,14 +21,13 @@ read the macOS Keychain. Simulator requests do not follow HTTP redirects.
 This app is not affiliated with either service.
 The app displays at most 25 stop suggestions or connections per response.
 
-Build the platforms available on your computer from the repository root with:
+Build an ESP target from the repository root with:
 
 ```powershell
-python tt.py app build --path Apps\SlovakiaTransit
+python tt.py app build --path Apps\SlovakiaTransit --architecture esp32s3
 ```
 
-The build reports platforms it cannot build on the current computer. To build
-a single target, pass `--architecture` (for example, `--architecture esp32s3`).
+Replace `esp32s3` with the ESP architecture of your device.
 Build Linux simulator targets in WSL:
 `python3 tt.py app build --path Apps/SlovakiaTransit --architecture linux-aarch64`.
 macOS simulator targets require a matching macOS host.

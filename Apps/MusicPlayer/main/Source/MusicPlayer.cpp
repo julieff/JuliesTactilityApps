@@ -341,7 +341,7 @@ void renderTrackList(MusicPlayerContext* context) {
 
 void onChooseFolderPressed(lv_event_t* event) {
     auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
-    if (context->folderPickerInstanceId != 0 || context->appEventGroup == nullptr) {
+    if (context->folderPickerClosing || context->folderPickerInstanceId != 0 || context->appEventGroup == nullptr) {
         return;
     }
 
@@ -382,6 +382,7 @@ void onChooseFolderPressed(lv_event_t* event) {
         setStatus(context, "Could not open folder picker");
         updateTrackInfo(context);
     } else {
+        context->folderPickerStreamSubscribed = true;
         context->folderPickerInstanceId = pickerInstanceId;
     }
 }
@@ -855,24 +856,24 @@ void musicPlayerDestroyWidgets(void* userData) {
     clearWidgetPointers(context);
 }
 
-void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, int32_t result) {
-    const AppInstanceId pickerInstanceId = context->folderPickerInstanceId;
-    if (pickerInstanceId == 0) {
+void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, AppInstanceId instanceId, int32_t result) {
+    lvgl_lock();
+    const bool isPicker = instanceId != 0 && instanceId == context->folderPickerInstanceId;
+    lvgl_unlock();
+    if (!isPicker) {
         return;
     }
-    context->folderPickerInstanceId = 0;
 
     std::array<char, sizeof(context->folderPickerBuffer)> selectedPath {};
     const size_t pathLength = result == 0
         ? app_stream_read(&context->folderPickerStream, selectedPath.data(), selectedPath.size())
         : 0;
-    const error_t streamResult = app_stream_unsubscribe(&context->folderPickerStream);
-    const error_t stopResult = app_manager_stop(pickerInstanceId);
-    if (streamResult != ERROR_NONE) {
-        LOG_E(MUSIC_PLAYER_TAG, "Could not unsubscribe folder picker stream: %d", streamResult);
-    }
-    if (stopResult != ERROR_NONE) {
-        LOG_E(MUSIC_PLAYER_TAG, "Could not stop folder picker: %d", stopResult);
+    if (!musicPlayerStopFolderPicker(context)) {
+        setStatus(context, "Folder picker cleanup failed");
+        lvgl_lock();
+        updateTrackInfo(context);
+        lvgl_unlock();
+        return;
     }
 
     if (result == 1) {
@@ -881,27 +882,46 @@ void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, int32_t re
     if (result != 0 || pathLength == 0) {
         LOG_E(MUSIC_PLAYER_TAG, "Folder picker failed or returned an empty path (result %d)", result);
         setStatus(context, "Folder selection failed");
+        lvgl_lock();
         updateTrackInfo(context);
+        lvgl_unlock();
         return;
     }
 
     musicPlayerRequestStop(context);
+    lvgl_lock();
     scheduleFolderScan(context, std::string(selectedPath.data(), pathLength));
+    lvgl_unlock();
 }
 
-void musicPlayerStopFolderPicker(MusicPlayerContext* context) {
+bool musicPlayerStopFolderPicker(MusicPlayerContext* context) {
+    lvgl_lock();
     const AppInstanceId pickerInstanceId = context->folderPickerInstanceId;
+    const bool subscribed = context->folderPickerStreamSubscribed;
+    lvgl_unlock();
     if (pickerInstanceId == 0) {
-        return;
+        return true;
     }
-    context->folderPickerInstanceId = 0;
+
+    if (subscribed) {
+        const error_t streamResult = app_stream_unsubscribe(&context->folderPickerStream);
+        if (streamResult != ERROR_NONE) {
+            LOG_E(MUSIC_PLAYER_TAG, "Could not unsubscribe folder picker stream: %d", streamResult);
+            return false;
+        }
+        lvgl_lock();
+        context->folderPickerStreamSubscribed = false;
+        lvgl_unlock();
+    }
 
     const error_t stopResult = app_manager_stop(pickerInstanceId);
-    const error_t streamResult = app_stream_unsubscribe(&context->folderPickerStream);
     if (stopResult != ERROR_NONE) {
         LOG_E(MUSIC_PLAYER_TAG, "Could not stop folder picker: %d", stopResult);
+        return false;
     }
-    if (streamResult != ERROR_NONE) {
-        LOG_E(MUSIC_PLAYER_TAG, "Could not unsubscribe folder picker stream: %d", streamResult);
-    }
+
+    lvgl_lock();
+    context->folderPickerInstanceId = 0;
+    lvgl_unlock();
+    return true;
 }

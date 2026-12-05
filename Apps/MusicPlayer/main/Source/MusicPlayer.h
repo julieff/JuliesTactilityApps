@@ -55,7 +55,10 @@ struct MusicResumeState {
 
 struct MusicPlayerContext {
     AppInstanceId appInstanceId = 0;
+    // Guard picker state with the LVGL lock; do not hold it during teardown.
     AppInstanceId folderPickerInstanceId = 0;
+    bool folderPickerStreamSubscribed = false;
+    bool folderPickerClosing = false;
     TaskEventGroup* appEventGroup = nullptr;
     AppStream folderPickerStream {};
     std::array<uint8_t, 1024> folderPickerBuffer {};
@@ -130,8 +133,8 @@ void musicPlayerLoadResumeState(MusicPlayerContext* context);
 bool musicPlayerStartScanTask(MusicPlayerContext* context);
 void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path, const std::string& pinnedTrackPath = {});
 std::string musicPlayerGetFolderPath(MusicPlayerContext* context);
-void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, int32_t result);
-void musicPlayerStopFolderPicker(MusicPlayerContext* context);
+void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, AppInstanceId instanceId, int32_t result);
+bool musicPlayerStopFolderPicker(MusicPlayerContext* context);
 void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex);
 void musicPlayerRequestStartWithQueue(MusicPlayerContext* context, std::vector<MusicTrack> queue, int32_t trackIndex);
 void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackIndex);
