@@ -54,6 +54,7 @@ int main(int argc, char* argv[]) {
     }
     TaskEventGroup eventGroup {};
     task_event_group_construct(&eventGroup);
+    context.appEventGroup = &eventGroup;
     AppEventSubscription subscription {};
     check(app_event_subscribe(&subscription, &eventGroup) == ERROR_NONE);
 
@@ -65,13 +66,16 @@ int main(int argc, char* argv[]) {
         task_event_group_wait_any(&eventGroup, nullptr, portMAX_DELAY);
         AppEvent event {};
         while (app_event_poll(&subscription, &event) == ERROR_NONE) {
-            if (event.type == APP_EVENT_CLOSE) {
+            if (event.type == APP_EVENT_RESULT && context.folderPickerInstanceId != 0) {
+                musicPlayerHandleFolderPickerResult(&context, event.result.result);
+            } else if (event.type == APP_EVENT_CLOSE) {
                 shouldClose = true;
                 break;
             }
         }
     }
 
+    musicPlayerStopFolderPicker(&context);
     window_manager_remove(context.window);
     context.shutdown.store(true);
     musicPlayerRequestStop(&context);

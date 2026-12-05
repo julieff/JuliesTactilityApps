@@ -1,6 +1,8 @@
 #include "MusicPlayer.h"
 
 #include <app/event.h>
+#include <app/manager.h>
+#include <app/start.h>
 
 #include <lvgl/fonts.h>
 #include <lvgl/theme.h>
@@ -15,7 +17,9 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <string>
 #include <utility>
+#include <unistd.h>
 
 namespace {
 
@@ -44,17 +48,6 @@ void onSettingsPressed(lv_event_t* event) {
 void onBackPressed(lv_event_t* event) {
     auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
     showView(context, context->view == MusicPlayerView::Settings ? context->returnView : MusicPlayerView::Library);
-}
-
-void onParentFolderPressed(lv_event_t* event) {
-    auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
-    const std::string folderPath = musicPlayerGetFolderPath(context);
-    if (folderPath == "/sdcard") {
-        return;
-    }
-    const size_t separator = folderPath.find_last_of('/');
-    const std::string parent = separator <= 7 ? "/sdcard" : folderPath.substr(0, separator);
-    scheduleFolderScan(context, parent);
 }
 
 void setStatus(MusicPlayerContext* context, const std::string& status) {
@@ -312,13 +305,13 @@ void onBrowserEntryClicked(lv_event_t* event) {
 }
 
 void renderTrackList(MusicPlayerContext* context) {
+    std::lock_guard folderLock(context->folderScanMutex);
+    const std::string folderPath = context->folderPath;
     if (context->browserList == nullptr) {
         return;
     }
     lv_obj_clean(context->browserList);
 
-    std::lock_guard folderLock(context->folderScanMutex);
-    const std::string folderPath = context->folderPath;
     std::lock_guard lock(context->tracksMutex);
     if (context->browserPathLabel != nullptr) {
         lv_label_set_text(context->browserPathLabel, folderPath.c_str());
@@ -346,11 +339,51 @@ void renderTrackList(MusicPlayerContext* context) {
     }
 }
 
-void onScanPressed(lv_event_t* event) {
+void onChooseFolderPressed(lv_event_t* event) {
     auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
-    const char* text = lv_textarea_get_text(context->folderInput);
-    musicPlayerRequestStop(context);
-    scheduleFolderScan(context, text == nullptr ? "" : text);
+    if (context->folderPickerInstanceId != 0 || context->appEventGroup == nullptr) {
+        return;
+    }
+
+    // Older SDK bundles omit FileSelection.h, so start the same system picker via app/start.h.
+    const std::string initialPathArgument = "--path=" + musicPlayerGetFolderPath(context);
+    const std::string maxBytesArgument = "--max-bytes=" + std::to_string(context->folderPickerBuffer.size());
+    const char* arguments[] = {
+        "--folder",
+        "--no-files",
+        initialPathArgument.c_str(),
+        maxBytesArgument.c_str(),
+    };
+
+    AppStartContext startContext {};
+    AppInstanceId pickerInstanceId = 0;
+    error_t startResult = app_start_context_from_id("tactility.fileselection", &startContext);
+    if (startResult == ERROR_NONE) {
+        AppStreamBinding binding = {
+            .producer_fd = STDOUT_FILENO,
+            .stream = &context->folderPickerStream,
+            .buffer = context->folderPickerBuffer.data(),
+            .buffer_capacity = context->folderPickerBuffer.size(),
+            .event_group = context->appEventGroup,
+            .window_size = {},
+            .alias_fd = -1,
+        };
+        app_start_context_set_arguments_ext(&startContext, 4, arguments);
+        app_start_context_set_streams(&startContext, &binding, 1);
+        app_start_context_set_parent(&startContext, context->appInstanceId);
+        startResult = app_start_with_context(&startContext, &pickerInstanceId);
+    }
+    if (startResult != ERROR_NONE) {
+        LOG_E(MUSIC_PLAYER_TAG, "Could not start folder picker: %d", startResult);
+        setStatus(context, "Could not open folder picker");
+        updateTrackInfo(context);
+    } else if (pickerInstanceId == 0) {
+        LOG_E(MUSIC_PLAYER_TAG, "Folder picker started without an instance id");
+        setStatus(context, "Could not open folder picker");
+        updateTrackInfo(context);
+    } else {
+        context->folderPickerInstanceId = pickerInstanceId;
+    }
 }
 
 void selectAndPlay(MusicPlayerContext* context, int32_t index) {
@@ -469,19 +502,6 @@ void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coo
     lv_obj_set_style_border_width(content, 0, LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(content, LV_OPA_TRANSP, LV_STATE_DEFAULT);
     lv_obj_set_scroll_dir(content, LV_DIR_VER);
-
-    auto* folderCard = createCard(content);
-    auto* folderTitle = lv_label_create(folderCard);
-    lv_label_set_text(folderTitle, "SD card folder");
-    auto* folderRow = createRow(folderCard);
-    context->folderInput = lv_textarea_create(folderRow);
-    lv_textarea_set_one_line(context->folderInput, true);
-    const std::string folderPath = musicPlayerGetFolderPath(context);
-    lv_textarea_set_text(context->folderInput, folderPath.c_str());
-    lv_obj_set_flex_grow(context->folderInput, 1);
-    auto* scanButton = lvgl_text_button_create(folderRow);
-    setButtonText(scanButton, "Scan");
-    lv_obj_add_event_cb(scanButton, onScanPressed, LV_EVENT_CLICKED, context);
 
     auto* playbackCard = createCard(content);
     auto* resumeRow = createRow(playbackCard);
@@ -610,9 +630,9 @@ void createLibraryWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coor
     lv_label_set_long_mode(context->browserPathLabel, LV_LABEL_LONG_MODE_DOTS);
     const std::string folderPath = musicPlayerGetFolderPath(context);
     lv_label_set_text(context->browserPathLabel, folderPath.c_str());
-    auto* parentButton = lv_button_create(pathRow);
-    setButtonText(parentButton, LV_SYMBOL_LEFT);
-    lv_obj_add_event_cb(parentButton, onParentFolderPressed, LV_EVENT_CLICKED, context);
+    auto* folderButton = lv_button_create(pathRow);
+    setButtonText(folderButton, LV_SYMBOL_FILE);
+    lv_obj_add_event_cb(folderButton, onChooseFolderPressed, LV_EVENT_CLICKED, context);
 
     context->browserList = lv_obj_create(content);
     lv_obj_remove_style_all(context->browserList);
@@ -781,7 +801,6 @@ void onRefreshTimer(lv_timer_t* timer) {
 }
 
 void clearWidgetPointers(MusicPlayerContext* context) {
-    context->folderInput = nullptr;
     context->browserPathLabel = nullptr;
     context->browserList = nullptr;
     context->miniTitleLabel = nullptr;
@@ -834,4 +853,55 @@ void musicPlayerDestroyWidgets(void* userData) {
         context->folderTimer = nullptr;
     }
     clearWidgetPointers(context);
+}
+
+void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, int32_t result) {
+    const AppInstanceId pickerInstanceId = context->folderPickerInstanceId;
+    if (pickerInstanceId == 0) {
+        return;
+    }
+    context->folderPickerInstanceId = 0;
+
+    std::array<char, sizeof(context->folderPickerBuffer)> selectedPath {};
+    const size_t pathLength = result == 0
+        ? app_stream_read(&context->folderPickerStream, selectedPath.data(), selectedPath.size())
+        : 0;
+    const error_t streamResult = app_stream_unsubscribe(&context->folderPickerStream);
+    const error_t stopResult = app_manager_stop(pickerInstanceId);
+    if (streamResult != ERROR_NONE) {
+        LOG_E(MUSIC_PLAYER_TAG, "Could not unsubscribe folder picker stream: %d", streamResult);
+    }
+    if (stopResult != ERROR_NONE) {
+        LOG_E(MUSIC_PLAYER_TAG, "Could not stop folder picker: %d", stopResult);
+    }
+
+    if (result == 1) {
+        return;
+    }
+    if (result != 0 || pathLength == 0) {
+        LOG_E(MUSIC_PLAYER_TAG, "Folder picker failed or returned an empty path (result %d)", result);
+        setStatus(context, "Folder selection failed");
+        updateTrackInfo(context);
+        return;
+    }
+
+    musicPlayerRequestStop(context);
+    scheduleFolderScan(context, std::string(selectedPath.data(), pathLength));
+}
+
+void musicPlayerStopFolderPicker(MusicPlayerContext* context) {
+    const AppInstanceId pickerInstanceId = context->folderPickerInstanceId;
+    if (pickerInstanceId == 0) {
+        return;
+    }
+    context->folderPickerInstanceId = 0;
+
+    const error_t stopResult = app_manager_stop(pickerInstanceId);
+    const error_t streamResult = app_stream_unsubscribe(&context->folderPickerStream);
+    if (stopResult != ERROR_NONE) {
+        LOG_E(MUSIC_PLAYER_TAG, "Could not stop folder picker: %d", stopResult);
+    }
+    if (streamResult != ERROR_NONE) {
+        LOG_E(MUSIC_PLAYER_TAG, "Could not unsubscribe folder picker stream: %d", streamResult);
+    }
 }

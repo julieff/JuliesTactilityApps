@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -8,6 +9,8 @@
 #include <vector>
 
 #include <app/instance.h>
+#include <app/stream.h>
+#include <tactility/concurrent/task_event_group.h>
 #include <tactility/freertos/task.h>
 #include <lvgl/lvgl.h>
 #include <lvgl_window_manager/window_manager.h>
@@ -52,6 +55,10 @@ struct MusicResumeState {
 
 struct MusicPlayerContext {
     AppInstanceId appInstanceId = 0;
+    AppInstanceId folderPickerInstanceId = 0;
+    TaskEventGroup* appEventGroup = nullptr;
+    AppStream folderPickerStream {};
+    std::array<uint8_t, 1024> folderPickerBuffer {};
     WindowId window = 0;
     lv_obj_t* root = nullptr;
     MusicPlayerView view = MusicPlayerView::Library;
@@ -97,7 +104,6 @@ struct MusicPlayerContext {
     uint8_t volumePercent = 80;
     bool updatingVolumeSlider = false;
 
-    lv_obj_t* folderInput = nullptr;
     lv_obj_t* browserPathLabel = nullptr;
     lv_obj_t* browserList = nullptr;
     lv_obj_t* miniTitleLabel = nullptr;
@@ -124,6 +130,8 @@ void musicPlayerLoadResumeState(MusicPlayerContext* context);
 bool musicPlayerStartScanTask(MusicPlayerContext* context);
 void musicPlayerScanFolder(MusicPlayerContext* context, const std::string& path, const std::string& pinnedTrackPath = {});
 std::string musicPlayerGetFolderPath(MusicPlayerContext* context);
+void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, int32_t result);
+void musicPlayerStopFolderPicker(MusicPlayerContext* context);
 void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex);
 void musicPlayerRequestStartWithQueue(MusicPlayerContext* context, std::vector<MusicTrack> queue, int32_t trackIndex);
 void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackIndex);
