@@ -7,5 +7,5 @@ endif()
 tactility_component_register(
     SRCS ${SOURCE_FILES}
     INCLUDE_DIRS ${TRANSIT_INCLUDE_DIRS}
-    REQUIRES http-module json-stream-module esp_http_client mbedtls
+    REQUIRES http-module json-stream-module esp_http_client esp_timer mbedtls
 )
