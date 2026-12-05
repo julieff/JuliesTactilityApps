@@ -10,13 +10,13 @@ Plays MP3 files from the SD card using Tactility's audio-stream driver.
 - Play, pause, stop, previous, and next controls; playback advances through the list
 - Playback progress
 - A persistent mini-player bar opens a full-screen player when tapped
-- A top-right Settings button provides folder, audio output, volume, and playback-resume controls
+- A file button next to the current path selects a folder; Settings provides audio output, volume, and playback-resume controls
 
 ## Use
 
-Browse into a folder and tap a supported audio file to play it. Use the mini-player bar at the bottom to pause/resume or skip forward; tap elsewhere on that bar to open the full-screen player. Open Settings from the top-right button to scan another folder or change the audio output.
+Use the file button next to the current path to choose a folder, or browse into a folder and tap a supported audio file to play it. Use the mini-player bar at the bottom to pause/resume or skip forward; tap elsewhere on that bar to open the full-screen player. Open Settings from the top-right button to change the audio output.
 
-The app supports ESP32-S3, ESP32-P4, ESP32-S3.1, and linux-aarch64 targets with a Tactility audio output device. ESP targets use Tactility's audio-decoder module; Linux uses the bundled [minimp3](https://github.com/lieff/minimp3) decoder (CC0, revision `48e3a085f0e1a99446b34614e1e7f17f09dc2e82`). MPEG Layer III files with free-format bitrates are not supported; files must be smaller than 2 GiB.
+The app targets every platform published for the Tactility SDK version in its manifest. Playback requires a Tactility audio output device. ESP targets use Tactility's audio-decoder module; non-ESP targets use the bundled [minimp3](https://github.com/lieff/minimp3) decoder (CC0, revision `48e3a085f0e1a99446b34614e1e7f17f09dc2e82`). MPEG Layer III files with free-format bitrates are not supported; files must be smaller than 2 GiB.
 
 ## Resume playback
 

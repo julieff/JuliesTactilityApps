@@ -11,22 +11,26 @@ stops, distances or vehicle amenities. Select a suggested stop to return to the
 search form, or use back to change the search. After going back, the last
 results can be reopened from the form.
 
-The app supports ESP32, ESP32-S3, ESP32-P4, ESP32-S3.1 and linux-aarch64.
-It requires network access and a correctly set device clock. ESP firmware must
-include the HTTPS certificate bundle; Linux uses the system's trusted CA
-certificates. Linux requests do not follow HTTP redirects.
+The app targets every platform published for the Tactility SDK version in its
+manifest. It requires network access and a correctly set device clock. ESP
+firmware must include the HTTPS certificate bundle. Simulator targets require
+a trusted PEM CA bundle at one of `/etc/ssl/certs/ca-certificates.crt`,
+`/etc/pki/tls/certs/ca-bundle.crt`, or `/etc/ssl/cert.pem`; the SDK does not
+read the macOS Keychain. Simulator requests do not follow HTTP redirects.
 **Always verify connections and platform information with [CP.sk](https://cp.sk/).**
 This app is not affiliated with either service.
 The app displays at most 25 stop suggestions or connections per response.
 
-Build from the repository root with:
+Build an ESP target from the repository root with:
 
 ```powershell
 python tt.py app build --path Apps\SlovakiaTransit --architecture esp32s3
 ```
 
-For linux-aarch64, build in WSL using `python3 tt.py app build --path
-Apps/SlovakiaTransit --architecture linux-aarch64`.
+Replace `esp32s3` with the ESP architecture of your device.
+Build Linux simulator targets in WSL:
+`python3 tt.py app build --path Apps/SlovakiaTransit --architecture linux-aarch64`.
+macOS simulator targets require a matching macOS host.
 
 The app targets the 0.8.0-dev SDK and matching firmware. Searches run on the app
 task, not the UI thread; closing during a request may take until it times out.
