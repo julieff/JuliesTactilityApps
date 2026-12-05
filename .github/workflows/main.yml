@@ -15,5 +15,3 @@ jobs:
       id-token: write
     with:
       target: pages
-      # HelloWorld targets every ESP32 platform, so its build fills the compiler cache for the others
-      warm_cache_app: HelloWorld
