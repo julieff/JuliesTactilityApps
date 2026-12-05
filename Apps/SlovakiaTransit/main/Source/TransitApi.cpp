@@ -1,6 +1,6 @@
 #include "TransitApi.h"
 
-#include <cJSON.h>
+#include <json/reader.h>
 #ifdef ESP_PLATFORM
 #include <esp_http_client.h>
 #include <freertos/FreeRTOS.h>
@@ -15,13 +15,17 @@
 #endif
 
 #include <chrono>
+#include <climits>
 #include <cstdio>
+#include <cstring>
+#include <utility>
 
 namespace {
 
 constexpr size_t MAX_RESPONSE = 96 * 1024;
 constexpr size_t MAX_STOPS = 25;
 constexpr size_t MAX_CONNECTIONS = 25;
+constexpr size_t MAX_CONNECTION_DETAILS = 64;
 constexpr auto FETCH_TIMEOUT = std::chrono::seconds(20);
 
 using FetchClock = std::chrono::steady_clock;
@@ -46,28 +50,352 @@ std::string encode(const std::string& value) {
     return encoded;
 }
 
-const char* text(const cJSON* object, const char* key, const char* fallback = "?") {
-    const cJSON* item = cJSON_GetObjectItemCaseSensitive(object, key);
-    return cJSON_IsString(item) && item->valuestring && item->valuestring[0]
-        ? item->valuestring : fallback;
+struct StringChunks {
+    std::string* output;
+    bool terminated = false;
+};
+
+void appendStringChunk(void* context, const char* data, size_t size) {
+    auto& chunks = *static_cast<StringChunks*>(context);
+    if (chunks.terminated) return;
+
+    const char* nul = static_cast<const char*>(memchr(data, '\0', size));
+    size_t length = nul ? static_cast<size_t>(nul - data) : size;
+    chunks.output->append(data, length);
+    chunks.terminated = nul != nullptr;
 }
 
-void optional(std::string& output, const cJSON* object, const char* key, const char* prefix) {
-    const char* value = text(object, key, "");
-    if (*value) {
+bool readString(JsonReader* reader, std::string& output) {
+    if (json_reader_peek(reader) != JSON_TYPE_STRING) return false;
+
+    output.clear();
+    StringChunks chunks {&output};
+    return json_reader_read_string_chunks(reader, appendStringChunk, &chunks);
+}
+
+bool keyEquals(const char* key, size_t keyLength, const char* expected) {
+    return json_key_equals(key, keyLength, expected);
+}
+
+struct TransitLeg {
+    std::string line;
+    std::string type;
+    std::string direction;
+    std::string departure;
+    std::string fromStop;
+    std::string fromPlatform;
+    std::string arrival;
+    std::string toStop;
+    std::string toPlatform;
+    bool valid = true;
+};
+
+struct TransitTransfer {
+    std::string stop;
+    std::string platform;
+    std::string arrival;
+    std::string fromLine;
+    std::string boardStop;
+    std::string boardPlatform;
+    std::string departure;
+    std::string toLine;
+    std::string toDirection;
+    std::string walk;
+    std::string wait;
+    bool valid = true;
+};
+
+struct TransitConnectionFields {
+    std::string date;
+    std::string departure;
+    std::string arrival;
+    std::string duration;
+    int32_t changes = 0;
+    std::vector<TransitLeg> legs;
+    std::vector<TransitTransfer> transfers;
+    bool legsValid = false;
+    bool legsTruncated = false;
+    bool transfersTruncated = false;
+};
+
+bool readStringField(JsonReader* reader, std::string& output) {
+    if (readString(reader, output)) return true;
+    return json_reader_skip(reader);
+}
+
+bool parseLegs(JsonReader* reader, TransitConnectionFields& fields) {
+    if (json_reader_peek(reader) != JSON_TYPE_ARRAY) return json_reader_skip(reader);
+    if (!json_reader_enter_array(reader)) return false;
+
+    const char* key;
+    size_t keyLength;
+    while (json_reader_next_item(reader)) {
+        if (fields.legs.size() == MAX_CONNECTION_DETAILS) {
+            fields.legsTruncated = true;
+            json_reader_skip(reader);
+            continue;
+        }
+        if (json_reader_peek(reader) != JSON_TYPE_OBJECT) {
+            json_reader_skip(reader);
+            TransitLeg invalidLeg;
+            invalidLeg.valid = false;
+            fields.legs.push_back(std::move(invalidLeg));
+            continue;
+        }
+
+        TransitLeg leg;
+        if (!json_reader_enter_object(reader)) return false;
+        bool lineSeen = false;
+        bool typeSeen = false;
+        bool directionSeen = false;
+        bool departureSeen = false;
+        bool fromStopSeen = false;
+        bool fromPlatformSeen = false;
+        bool arrivalSeen = false;
+        bool toStopSeen = false;
+        bool toPlatformSeen = false;
+        while (json_reader_next_key(reader, &key, &keyLength)) {
+            if (!lineSeen && keyEquals(key, keyLength, "line")) {
+                lineSeen = true;
+                readStringField(reader, leg.line);
+            } else if (!typeSeen && keyEquals(key, keyLength, "type")) {
+                typeSeen = true;
+                readStringField(reader, leg.type);
+            } else if (!directionSeen && keyEquals(key, keyLength, "direction")) {
+                directionSeen = true;
+                readStringField(reader, leg.direction);
+            } else if (!departureSeen && keyEquals(key, keyLength, "dep")) {
+                departureSeen = true;
+                readStringField(reader, leg.departure);
+            } else if (!fromStopSeen && keyEquals(key, keyLength, "from_stop")) {
+                fromStopSeen = true;
+                readStringField(reader, leg.fromStop);
+            } else if (!fromPlatformSeen && keyEquals(key, keyLength, "from_platform")) {
+                fromPlatformSeen = true;
+                readStringField(reader, leg.fromPlatform);
+            } else if (!arrivalSeen && keyEquals(key, keyLength, "arr")) {
+                arrivalSeen = true;
+                readStringField(reader, leg.arrival);
+            } else if (!toStopSeen && keyEquals(key, keyLength, "to_stop")) {
+                toStopSeen = true;
+                readStringField(reader, leg.toStop);
+            } else if (!toPlatformSeen && keyEquals(key, keyLength, "to_platform")) {
+                toPlatformSeen = true;
+                readStringField(reader, leg.toPlatform);
+            }
+        }
+        fields.legs.push_back(std::move(leg));
+    }
+    fields.legsValid = !fields.legs.empty();
+    return json_reader_get_error(reader) == JSON_ERROR_NONE;
+}
+
+bool parseTransfers(JsonReader* reader, TransitConnectionFields& fields) {
+    if (json_reader_peek(reader) != JSON_TYPE_ARRAY) return json_reader_skip(reader);
+    if (!json_reader_enter_array(reader)) return false;
+
+    const char* key;
+    size_t keyLength;
+    while (json_reader_next_item(reader)) {
+        if (fields.transfers.size() == MAX_CONNECTION_DETAILS) {
+            fields.transfersTruncated = true;
+            json_reader_skip(reader);
+            continue;
+        }
+        if (json_reader_peek(reader) != JSON_TYPE_OBJECT) {
+            json_reader_skip(reader);
+            TransitTransfer invalidTransfer;
+            invalidTransfer.valid = false;
+            fields.transfers.push_back(std::move(invalidTransfer));
+            continue;
+        }
+
+        TransitTransfer transfer;
+        if (!json_reader_enter_object(reader)) return false;
+        bool stopSeen = false;
+        bool platformSeen = false;
+        bool arrivalSeen = false;
+        bool fromLineSeen = false;
+        bool boardStopSeen = false;
+        bool boardPlatformSeen = false;
+        bool departureSeen = false;
+        bool toLineSeen = false;
+        bool toDirectionSeen = false;
+        bool walkSeen = false;
+        bool waitSeen = false;
+        while (json_reader_next_key(reader, &key, &keyLength)) {
+            if (!stopSeen && keyEquals(key, keyLength, "stop")) {
+                stopSeen = true;
+                readStringField(reader, transfer.stop);
+            } else if (!platformSeen && keyEquals(key, keyLength, "platform")) {
+                platformSeen = true;
+                readStringField(reader, transfer.platform);
+            } else if (!arrivalSeen && keyEquals(key, keyLength, "arrival")) {
+                arrivalSeen = true;
+                readStringField(reader, transfer.arrival);
+            } else if (!fromLineSeen && keyEquals(key, keyLength, "from_line")) {
+                fromLineSeen = true;
+                readStringField(reader, transfer.fromLine);
+            } else if (!boardStopSeen && keyEquals(key, keyLength, "board_stop")) {
+                boardStopSeen = true;
+                readStringField(reader, transfer.boardStop);
+            } else if (!boardPlatformSeen && keyEquals(key, keyLength, "board_platform")) {
+                boardPlatformSeen = true;
+                readStringField(reader, transfer.boardPlatform);
+            } else if (!departureSeen && keyEquals(key, keyLength, "departure")) {
+                departureSeen = true;
+                readStringField(reader, transfer.departure);
+            } else if (!toLineSeen && keyEquals(key, keyLength, "to_line")) {
+                toLineSeen = true;
+                readStringField(reader, transfer.toLine);
+            } else if (!toDirectionSeen && keyEquals(key, keyLength, "to_direction")) {
+                toDirectionSeen = true;
+                readStringField(reader, transfer.toDirection);
+            } else if (!walkSeen && keyEquals(key, keyLength, "walk")) {
+                walkSeen = true;
+                readStringField(reader, transfer.walk);
+            } else if (!waitSeen && keyEquals(key, keyLength, "wait")) {
+                waitSeen = true;
+                readStringField(reader, transfer.wait);
+            }
+        }
+        fields.transfers.push_back(std::move(transfer));
+    }
+    return json_reader_get_error(reader) == JSON_ERROR_NONE;
+}
+
+bool parseConnection(JsonReader* reader, TransitConnectionFields& fields) {
+    if (json_reader_peek(reader) != JSON_TYPE_OBJECT) {
+        json_reader_skip(reader);
+        return false;
+    }
+    if (!json_reader_enter_object(reader)) return false;
+
+    const char* key;
+    size_t keyLength;
+    bool dateSeen = false;
+    bool departureSeen = false;
+    bool arrivalSeen = false;
+    bool durationSeen = false;
+    bool changesSeen = false;
+    bool legsSeen = false;
+    bool transfersSeen = false;
+    while (json_reader_next_key(reader, &key, &keyLength)) {
+        if (!dateSeen && keyEquals(key, keyLength, "date")) {
+            dateSeen = true;
+            readStringField(reader, fields.date);
+        } else if (!departureSeen && keyEquals(key, keyLength, "departure")) {
+            departureSeen = true;
+            readStringField(reader, fields.departure);
+        } else if (!arrivalSeen && keyEquals(key, keyLength, "arrival")) {
+            arrivalSeen = true;
+            readStringField(reader, fields.arrival);
+        } else if (!durationSeen && keyEquals(key, keyLength, "duration")) {
+            durationSeen = true;
+            readStringField(reader, fields.duration);
+        } else if (!changesSeen && keyEquals(key, keyLength, "changes")) {
+            changesSeen = true;
+            if (json_reader_peek(reader) == JSON_TYPE_NUMBER) {
+                double value = 0;
+                if (json_reader_read_double(reader, &value) &&
+                    value >= INT_MIN && value <= INT_MAX) {
+                    fields.changes = static_cast<int32_t>(value);
+                }
+            } else {
+                json_reader_skip(reader);
+            }
+        } else if (!legsSeen && keyEquals(key, keyLength, "legs")) {
+            legsSeen = true;
+            parseLegs(reader, fields);
+        } else if (!transfersSeen && keyEquals(key, keyLength, "transfers")) {
+            transfersSeen = true;
+            parseTransfers(reader, fields);
+        }
+    }
+    return json_reader_get_error(reader) == JSON_ERROR_NONE;
+}
+
+const char* text(const std::string& value, const char* fallback = "?") {
+    return value.empty() ? fallback : value.c_str();
+}
+
+void optional(std::string& output, const std::string& value, const char* prefix) {
+    if (!value.empty()) {
         output += prefix;
         output += value;
     }
 }
 
-void optionalNonzeroNumber(std::string& output, const cJSON* object, const char* key, const char* prefix) {
-    const cJSON* item = cJSON_GetObjectItemCaseSensitive(object, key);
-    if (cJSON_IsNumber(item) && item->valueint != 0) {
-        char value[24];
-        snprintf(value, sizeof(value), "%d", item->valueint);
+void optionalNonzeroNumber(std::string& output, int32_t value, const char* prefix) {
+    if (value != 0) {
         output += prefix;
-        output += value;
+        output += std::to_string(value);
     }
+}
+
+TransitConnection renderConnection(TransitConnectionFields& fields) {
+    TransitConnection connection;
+    connection.summary += text(fields.date);
+    connection.summary += "\n";
+    connection.summary += text(fields.departure);
+    connection.summary += " - ";
+    connection.summary += text(fields.arrival);
+    optional(connection.summary, fields.duration, "  ");
+    optionalNonzeroNumber(connection.summary, fields.changes, "\nChanges: ");
+    connection.details = connection.summary + "\n";
+
+    if (!fields.legsValid) {
+        connection.details += "Leg details unavailable.\n";
+    } else {
+        for (const auto& leg : fields.legs) {
+            if (!leg.valid) {
+                connection.details += "Leg details unavailable.\n";
+                continue;
+            }
+            connection.summary += "\n";
+            connection.summary += text(leg.line);
+            connection.details += "\n";
+            connection.details += text(leg.line);
+            optional(connection.details, leg.type, " (");
+            if (!leg.type.empty()) connection.details += ")";
+            optional(connection.details, leg.direction, " toward ");
+            connection.details += "\n";
+            connection.details += text(leg.departure);
+            connection.details += "  ";
+            connection.details += text(leg.fromStop);
+            optional(connection.details, leg.fromPlatform, "  platform ");
+            connection.details += "\n";
+            connection.details += text(leg.arrival);
+            connection.details += "  ";
+            connection.details += text(leg.toStop);
+            optional(connection.details, leg.toPlatform, "  platform ");
+            connection.details += "\n";
+        }
+    }
+
+    for (const auto& transfer : fields.transfers) {
+        if (!transfer.valid) {
+            connection.details += "\nTransfer details unavailable.\n";
+            continue;
+        }
+        connection.details += "\nTransfer: ";
+        connection.details += text(transfer.stop);
+        optional(connection.details, transfer.platform, "\nAlighting platform: ");
+        optional(connection.details, transfer.arrival, "\nArrival: ");
+        optional(connection.details, transfer.fromLine, "\nFrom line: ");
+        optional(connection.details, transfer.boardStop, "\nBoarding stop: ");
+        optional(connection.details, transfer.boardPlatform, "\nBoarding platform: ");
+        optional(connection.details, transfer.departure, "\nDeparture: ");
+        optional(connection.details, transfer.toLine, "\nTo line: ");
+        optional(connection.details, transfer.toDirection, "\nDirection: ");
+        optional(connection.details, transfer.walk, "\nWalk: ");
+        optional(connection.details, transfer.wait, "\nWait: ");
+        connection.details += "\n";
+    }
+    if (fields.legsTruncated || fields.transfersTruncated) {
+        connection.details += "\nAdditional leg or transfer details were omitted.\n";
+    }
+    return connection;
 }
 
 #ifdef ESP_PLATFORM
@@ -108,132 +436,118 @@ std::string transitUrl(const TransitRequest& request) {
 
 TransitResult transitParse(const TransitRequest& request, const char* json) {
     TransitResult result;
-    cJSON* root = cJSON_Parse(json);
-    if (!root) {
+    JsonReader reader;
+    json_reader_init_memory(&reader, json, strlen(json));
+
+    if (request.kind != RequestKind::Connections) {
+        bool expectedResponse = false;
+        size_t stopCount = 0;
+        if (json_reader_peek(&reader) == JSON_TYPE_ARRAY &&
+            json_reader_enter_array(&reader)) {
+            expectedResponse = true;
+            while (json_reader_next_item(&reader)) {
+                ++stopCount;
+                if (json_reader_peek(&reader) != JSON_TYPE_STRING) {
+                    json_reader_skip(&reader);
+                    expectedResponse = false;
+                    continue;
+                }
+                std::string stop;
+                if (!readString(&reader, stop)) break;
+                if (result.stops.size() < MAX_STOPS) result.stops.push_back(std::move(stop));
+            }
+        }
+        if (!json_reader_finish(&reader)) {
+            result.stops.clear();
+            result.message = "Invalid JSON response from the service.";
+        } else if (!expectedResponse) {
+            result.stops.clear();
+            result.message = "Unexpected stop search response.";
+        } else {
+            result.message = result.stops.empty() ? "No stops found." : "Select a stop below.";
+            if (stopCount > MAX_STOPS) {
+                result.message += " Showing the first 25; refine your search for more.";
+            }
+        }
+        return result;
+    }
+
+    std::string serviceError;
+    std::vector<TransitConnectionFields> parsedConnections;
+    size_t connectionCount = 0;
+    bool expectedResponse = false;
+    bool errorSeen = false;
+    bool connectionsSeen = false;
+    bool connectionsArray = false;
+    if (json_reader_peek(&reader) == JSON_TYPE_OBJECT &&
+        json_reader_enter_object(&reader)) {
+        expectedResponse = true;
+        const char* key;
+        size_t keyLength;
+        while (json_reader_next_key(&reader, &key, &keyLength)) {
+            if (!errorSeen && keyEquals(key, keyLength, "error")) {
+                errorSeen = true;
+                if (json_reader_peek(&reader) == JSON_TYPE_STRING) {
+                    readString(&reader, serviceError);
+                } else {
+                    json_reader_skip(&reader);
+                }
+                if (!serviceError.empty()) parsedConnections.clear();
+            } else if (!connectionsSeen && keyEquals(key, keyLength, "connections")) {
+                connectionsSeen = true;
+                if (!serviceError.empty()) {
+                    json_reader_skip(&reader);
+                    continue;
+                }
+                if (json_reader_peek(&reader) != JSON_TYPE_ARRAY ||
+                    !json_reader_enter_array(&reader)) {
+                    json_reader_skip(&reader);
+                    continue;
+                }
+                connectionsArray = true;
+                while (json_reader_next_item(&reader)) {
+                    ++connectionCount;
+                    if (!expectedResponse || parsedConnections.size() == MAX_CONNECTIONS) {
+                        json_reader_skip(&reader);
+                        continue;
+                    }
+                    TransitConnectionFields fields;
+                    if (!parseConnection(&reader, fields)) {
+                        expectedResponse = false;
+                        parsedConnections.clear();
+                        continue;
+                    }
+                    parsedConnections.push_back(std::move(fields));
+                }
+            }
+        }
+    }
+
+    if (!json_reader_finish(&reader)) {
+        result.connections.clear();
         result.message = "Invalid JSON response from the service.";
         return result;
     }
-
-    if (request.kind != RequestKind::Connections) {
-        if (!cJSON_IsArray(root)) {
-            result.message = "Unexpected stop search response.";
+    if (!expectedResponse || !connectionsSeen || !connectionsArray || !serviceError.empty()) {
+        if (!serviceError.empty()) {
+            result.connections.clear();
+            result.message = "Service error: " + serviceError;
         } else {
-            const cJSON* item;
-            cJSON_ArrayForEach(item, root) {
-                if (!cJSON_IsString(item) || !item->valuestring) {
-                    result.stops.clear();
-                    result.message = "Unexpected stop search response.";
-                    break;
-                }
-                if (result.stops.size() < MAX_STOPS) result.stops.emplace_back(item->valuestring);
-            }
-            if (result.message.empty()) {
-                result.message = result.stops.empty() ? "No stops found." : "Select a stop below.";
-                if (cJSON_GetArraySize(root) > static_cast<int>(MAX_STOPS)) {
-                    result.message += " Showing the first 25; refine your search for more.";
-                }
-            }
-        }
-        cJSON_Delete(root);
-        return result;
-    }
-
-    if (!cJSON_IsObject(root)) {
-        result.message = "Unexpected connection response.";
-    } else {
-        const cJSON* error = cJSON_GetObjectItemCaseSensitive(root, "error");
-        const cJSON* connections = cJSON_GetObjectItemCaseSensitive(root, "connections");
-        if (cJSON_IsString(error) && error->valuestring && error->valuestring[0]) {
-            result.message = "Service error: ";
-            result.message += error->valuestring;
-        } else if (!cJSON_IsArray(connections)) {
+            result.connections.clear();
             result.message = "Unexpected connection response.";
-        } else if (cJSON_GetArraySize(connections) == 0) {
-            result.message = "No connections found.";
-        } else {
-            result.message = "Verify times and transfers on CP.sk; this unofficial service can make mistakes.";
-            const cJSON* connection;
-            size_t connectionCount = 0;
-            cJSON_ArrayForEach(connection, connections) {
-                if (connectionCount++ == MAX_CONNECTIONS) break;
-                if (!cJSON_IsObject(connection)) {
-                    result.message = "Unexpected connection response.";
-                    result.connections.clear();
-                    break;
-                }
-                result.connections.emplace_back();
-                TransitConnection& item = result.connections.back();
-                item.summary += text(connection, "date");
-                item.summary += "\n";
-                item.summary += text(connection, "departure");
-                item.summary += " - ";
-                item.summary += text(connection, "arrival");
-                optional(item.summary, connection, "duration", "  ");
-                optionalNonzeroNumber(item.summary, connection, "changes", "\nChanges: ");
-                item.details = item.summary + "\n";
-                std::string& details = item.details;
-
-                const cJSON* legs = cJSON_GetObjectItemCaseSensitive(connection, "legs");
-                if (!cJSON_IsArray(legs) || cJSON_GetArraySize(legs) == 0) {
-                    details += "Leg details unavailable.\n";
-                } else {
-                    const cJSON* leg;
-                    cJSON_ArrayForEach(leg, legs) {
-                        if (!cJSON_IsObject(leg)) {
-                            details += "Leg details unavailable.\n";
-                            continue;
-                        }
-                        item.summary += "\n";
-                        item.summary += text(leg, "line");
-                        details += "\n";
-                        details += text(leg, "line");
-                        optional(details, leg, "type", " (");
-                        if (*text(leg, "type", "")) details += ")";
-                        optional(details, leg, "direction", " toward ");
-                        details += "\n";
-                        details += text(leg, "dep");
-                        details += "  ";
-                        details += text(leg, "from_stop");
-                        optional(details, leg, "from_platform", "  platform ");
-                        details += "\n";
-                        details += text(leg, "arr");
-                        details += "  ";
-                        details += text(leg, "to_stop");
-                        optional(details, leg, "to_platform", "  platform ");
-                        details += "\n";
-                    }
-                }
-                const cJSON* transfers = cJSON_GetObjectItemCaseSensitive(connection, "transfers");
-                if (cJSON_IsArray(transfers)) {
-                    const cJSON* transfer;
-                    cJSON_ArrayForEach(transfer, transfers) {
-                        if (!cJSON_IsObject(transfer)) {
-                            details += "\nTransfer details unavailable.\n";
-                            continue;
-                        }
-                        details += "\nTransfer: ";
-                        details += text(transfer, "stop");
-                        optional(details, transfer, "platform", "\nAlighting platform: ");
-                        optional(details, transfer, "arrival", "\nArrival: ");
-                        optional(details, transfer, "from_line", "\nFrom line: ");
-                        optional(details, transfer, "board_stop", "\nBoarding stop: ");
-                        optional(details, transfer, "board_platform", "\nBoarding platform: ");
-                        optional(details, transfer, "departure", "\nDeparture: ");
-                        optional(details, transfer, "to_line", "\nTo line: ");
-                        optional(details, transfer, "to_direction", "\nDirection: ");
-                        optional(details, transfer, "walk", "\nWalk: ");
-                        optional(details, transfer, "wait", "\nWait: ");
-                        details += "\n";
-                    }
-                }
-            }
-            if (result.message.rfind("Verify times", 0) == 0 &&
-                cJSON_GetArraySize(connections) > static_cast<int>(MAX_CONNECTIONS)) {
-                result.message += " Showing the first 25.";
-            }
+        }
+    } else if (connectionCount == 0) {
+        result.message = "No connections found.";
+    } else {
+        result.connections.reserve(parsedConnections.size());
+        for (auto& fields : parsedConnections) {
+            result.connections.push_back(renderConnection(fields));
+        }
+        result.message = "Verify times and transfers on CP.sk; this unofficial service can make mistakes.";
+        if (connectionCount > MAX_CONNECTIONS) {
+            result.message += " Showing the first 25.";
         }
     }
-    cJSON_Delete(root);
     return result;
 }
 

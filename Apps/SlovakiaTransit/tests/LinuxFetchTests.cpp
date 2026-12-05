@@ -80,6 +80,38 @@ int main() {
     assert(result.connections[0].summary.find("R 1") != std::string::npos);
     assert(requestedUrl.find("date=2026-12-04&time=12%3A00") != std::string::npos);
 
+    reset("{\"error\":\"Maintenance\",\"connections\":[false]}");
+    result = transitFetch(connections);
+    assert(freed && result.connections.empty() && result.message == "Service error: Maintenance");
+
+    reset("{\"connections\":[{\"date\":\"2026-12-04\"}],\"error\":\"Maintenance\"}");
+    result = transitFetch(connections);
+    assert(freed && result.connections.empty() && result.message == "Service error: Maintenance");
+
+    reset("{\"connections\":[{}]}");
+    result = transitFetch(connections);
+    assert(freed && result.connections.size() == 1 &&
+           result.connections[0].details.find("Leg details unavailable.") != std::string::npos);
+
+    std::string manyLegs = "{\"connections\":[{\"legs\":[";
+    for (size_t index = 0; index <= 64; ++index) {
+        if (index > 0) manyLegs += ",";
+        manyLegs += "{\"line\":\"R\"}";
+    }
+    manyLegs += "]}]}";
+    result = transitParse(connections, manyLegs.c_str());
+    assert(result.connections.size() == 1 &&
+           result.connections[0].details.find("Additional leg or transfer details were omitted.") !=
+               std::string::npos);
+
+    reset("{\"connections\":[false]}");
+    result = transitFetch(connections);
+    assert(freed && result.connections.empty() && result.message == "Unexpected connection response.");
+
+    reset("{\"connections\":{}}");
+    result = transitFetch(connections);
+    assert(freed && result.connections.empty() && result.message == "Unexpected connection response.");
+
     reset("[]" + std::string(96 * 1024 - 2, ' '));
     result = transitFetch(stops);
     assert(freed && result.message == "No stops found.");

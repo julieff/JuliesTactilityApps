@@ -30,3 +30,4 @@ Apps/SlovakiaTransit --architecture linux-aarch64`.
 
 The app targets the 0.8.0-dev SDK and matching firmware. Searches run on the app
 task, not the UI thread; closing during a request may take until it times out.
+JSON responses are parsed with Tactility's `json-stream-module`.
