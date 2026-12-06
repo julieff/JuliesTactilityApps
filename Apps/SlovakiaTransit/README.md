@@ -11,10 +11,9 @@ stops, distances or vehicle amenities. Select a suggested stop to return to the
 search form, or use back to change the search. After going back, the last
 results can be reopened from the form.
 
-The app supports every platform published for its Tactility SDK version except
-`esp32s31` (RISC-V), whose JSON parser archive is not position-independent for
-app linking. It requires network access and a correctly set device clock. ESP
-firmware must include the HTTPS certificate bundle. Simulator targets require
+The app supports the platforms listed in its manifest; `esp32s31` is not
+currently listed. The app requires network access and a correctly set device
+clock. ESP firmware must include the HTTPS certificate bundle. Simulator targets require
 a trusted PEM CA bundle at one of `/etc/ssl/certs/ca-certificates.crt`,
 `/etc/pki/tls/certs/ca-bundle.crt`, or `/etc/ssl/cert.pem`; the SDK does not
 read the macOS Keychain. Simulator requests do not follow HTTP redirects.
@@ -35,5 +34,8 @@ macOS simulator targets require a matching macOS host.
 
 The app targets the 0.8.0-dev SDK and matching firmware. Searches run on the app
 task, not the UI thread; closing during a request may take until it times out.
-JSON responses are parsed with Tactility's `json-stream-module`; ESP builds link
-its SDK-provided parser into the app rather than requiring firmware exports.
+JSON responses are parsed with Tactility's `json-stream-module`. Xtensa ESP
+builds link the SDK-provided parser; RISC-V ESP builds compile the bundled
+[json-stream](https://github.com/ByteWelder/json-stream) reader (Apache-2.0,
+unmodified subset of revision `7ef4698a813a55261d7866219f6a2ecec43044c3`)
+as position-independent code. Neither requires JSON parser firmware exports.
