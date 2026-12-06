@@ -3,6 +3,7 @@
 #include <json/reader.h>
 #ifdef ESP_PLATFORM
 #include <esp_http_client.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <sdkconfig.h>
@@ -26,12 +27,33 @@ constexpr size_t MAX_RESPONSE = 96 * 1024;
 constexpr size_t MAX_STOPS = 25;
 constexpr size_t MAX_CONNECTIONS = 25;
 constexpr size_t MAX_CONNECTION_DETAILS = 64;
+#ifdef ESP_PLATFORM
+constexpr int64_t FETCH_TIMEOUT_US = 20 * 1000 * 1000;
+using FetchDeadline = int64_t;
+
+FetchDeadline fetchDeadline() {
+    return esp_timer_get_time() + FETCH_TIMEOUT_US;
+}
+
+bool fetchTimedOut(FetchDeadline deadline) {
+    return esp_timer_get_time() >= deadline;
+}
+#else
 constexpr auto FETCH_TIMEOUT = std::chrono::seconds(20);
-
 using FetchClock = std::chrono::steady_clock;
+using FetchDeadline = FetchClock::time_point;
 
-bool fetchShouldStop(FetchClock::time_point deadline, TransitFetchStopCheck shouldStop, void* stopUserData) {
-    return (shouldStop && shouldStop(stopUserData)) || FetchClock::now() >= deadline;
+FetchDeadline fetchDeadline() {
+    return FetchClock::now() + FETCH_TIMEOUT;
+}
+
+bool fetchTimedOut(FetchDeadline deadline) {
+    return FetchClock::now() >= deadline;
+}
+#endif
+
+bool fetchShouldStop(FetchDeadline deadline, TransitFetchStopCheck shouldStop, void* stopUserData) {
+    return (shouldStop && shouldStop(stopUserData)) || fetchTimedOut(deadline);
 }
 
 std::string encode(const std::string& value) {
@@ -552,7 +574,7 @@ TransitResult transitParse(const TransitRequest& request, const char* json) {
 }
 
 TransitResult transitFetch(const TransitRequest& request, TransitFetchStopCheck shouldStop, void* stopUserData) {
-    const FetchClock::time_point deadline = FetchClock::now() + FETCH_TIMEOUT;
+    const FetchDeadline deadline = fetchDeadline();
 #ifdef ESP_PLATFORM
     Response response;
     std::string url = transitUrl(request);

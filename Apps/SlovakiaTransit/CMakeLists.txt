@@ -10,4 +10,7 @@ include("${TACTILITY_SDK_PATH}/TactilitySDK.cmake")
 
 tactility_project_pre(slovakiatransit)
 project(slovakiatransit)
+if (ESP_PLATFORM AND NOT CONFIG_IDF_TARGET_ARCH_RISCV)
+    list(APPEND ELF_LIBS "${TACTILITY_SDK_PATH}/Modules/json-stream-module/binary/libjson-stream-module.a")
+endif()
 tactility_project_post(slovakiatransit)
