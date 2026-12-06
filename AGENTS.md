@@ -10,7 +10,7 @@ ESP targets require the ESP-IDF toolchain. **Never** attempt to compile or run E
     *   **Windows PowerShell:** `. "$env:IDF_PATH\export.ps1"`
     *   **Unix Shell (Bash/Zsh):** `source "$IDF_PATH/export.sh"`
 
-Simulator builds use their matching host toolchain instead. Build Linux simulator targets in WSL; cross-compiling `linux-aarch64` may require a container engine.
+Simulator builds use their matching host toolchain instead. On Windows, build Linux simulator targets in WSL; native Linux hosts can use their Linux toolchain. Cross-compiling `linux-aarch64` may require a container engine.
 
 The repository's `tt.py` selects an SDK from a project manifest (at the repository root it may select the first app manifest), or uses the configured local SDK cache. `TACTILITY_SDK_PATH`, when set for `tt`, points to an SDK release root containing `sdk/<version>/`, not directly to a platform SDK directory. Check the actual SDK headers and matching firmware exports: a version label, particularly a `-dev` version, does not guarantee a particular API is present.
 
