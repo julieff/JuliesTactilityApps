@@ -11,8 +11,9 @@ stops, distances or vehicle amenities. Select a suggested stop to return to the
 search form, or use back to change the search. After going back, the last
 results can be reopened from the form.
 
-The app targets every platform published for the Tactility SDK version in its
-manifest. It requires network access and a correctly set device clock. ESP
+The app supports every platform published for its Tactility SDK version except
+`esp32s31` (RISC-V), whose JSON parser archive is not position-independent for
+app linking. It requires network access and a correctly set device clock. ESP
 firmware must include the HTTPS certificate bundle. Simulator targets require
 a trusted PEM CA bundle at one of `/etc/ssl/certs/ca-certificates.crt`,
 `/etc/pki/tls/certs/ca-bundle.crt`, or `/etc/ssl/cert.pem`; the SDK does not
