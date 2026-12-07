@@ -5,7 +5,7 @@ This document outlines critical setup, development flow, and tooling conventions
 ## 🛠️ Essential Setup & Environment Quirk
 ESP targets require the ESP-IDF toolchain. **Never** attempt to compile or run ESP-IDF related code without properly sourcing the environment variables in the same shell as the build:
 
-1.  **Set Path:** First, set `IDF_PATH` to the correct ESP-IDF installation directory.
+1. **Set Path:** First, set `IDF_PATH` to the correct ESP-IDF installation directory.
 2.  **Activate Env:** Then, activate the environment using the appropriate script *before* any build commands:
     *   **Windows PowerShell:** `. "$env:IDF_PATH\export.ps1"`
     *   **Unix Shell (Bash/Zsh):** `source "$IDF_PATH/export.sh"`
