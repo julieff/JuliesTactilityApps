@@ -108,7 +108,8 @@ queue, the conversations and diagnostics. Explicitly rejected and unsubmitted
 messages are retried while the module is running when retry is enabled.
 
 The app and modem module are built and installed together as one package. The
-app targets the 0.8.0-dev SDK and ESP32-S3 firmware.
+app targets ESP32-S3 firmware and uses the SDK version selected by the
+repository's `tactility.properties` and branch.
 
 Build the app from the repository root:
 
