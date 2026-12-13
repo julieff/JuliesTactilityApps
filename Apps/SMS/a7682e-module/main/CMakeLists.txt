@@ -6,5 +6,5 @@ tactility_component_register(
     INCLUDE_DIRS ../include
         "${TACTILITY_SDK_PATH}/Modules/platform-esp32/include"
         "${TACTILITY_SDK_PATH}/Modules/notification-module/include"
-    REQUIRES esp_driver_uart
+    REQUIRES esp_driver_uart notification-module
 )

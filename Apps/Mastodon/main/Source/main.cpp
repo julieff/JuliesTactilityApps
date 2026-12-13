@@ -1,0 +1,66 @@
+#include "App.h"
+
+#include <app/event.h>
+#include <app/scheduler.h>
+#include <lvgl/lvgl.h>
+#include <lvgl_window_manager/window_manager.h>
+
+#include <tactility/check.h>
+
+#include <memory>
+
+extern "C" {
+
+int main(int argc, char* argv[]) {
+    std::unique_ptr<mastodon::App, mastodon::AppDeleter> app(tt::newObject<mastodon::App>());
+    if (app == nullptr) return 1;
+    app->appInstanceId = app_scheduler_current_app_id();
+
+    TaskEventGroup eventGroup {};
+    task_event_group_construct(&eventGroup);
+    app->eventGroup = &eventGroup;
+
+    uint32_t resultBit = 0;
+    check(task_event_group_claim_bit(&eventGroup, &app->actionBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&eventGroup, &resultBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&eventGroup, &app->callbackBit) == ERROR_NONE);
+    app->worker.init(&eventGroup, resultBit);
+
+    AppEventSubscription subscription {};
+    check(app_event_subscribe(&subscription, &eventGroup) == ERROR_NONE);
+
+    WindowId window = window_manager_create_ext(app->appInstanceId, mastodon::createWidgets, mastodon::destroyWidgets,
+                                                app.get());
+    mastodon::startApp(app.get());
+
+    bool shouldClose = false;
+    while (!shouldClose) {
+        uint32_t flags = 0;
+        task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
+        if ((flags & resultBit) != 0) mastodon::handleResult(app.get());
+        if ((flags & app->callbackBit) != 0) mastodon::handleCallback(app.get());
+        if ((flags & app->actionBit) != 0) mastodon::handleActions(app.get());
+
+        AppEvent event {};
+        while (app_event_poll(&subscription, &event) == ERROR_NONE) {
+            if (event.type == APP_EVENT_CLOSE) {
+                shouldClose = true;
+                break;
+            }
+        }
+    }
+
+    // Stops a running request within about 200 ms, without the LVGL lock
+    app->worker.cancel();
+    app->callback.stop();
+    // Waits for dialog results, which still push actions
+    window_manager_remove(window);
+    check(app_event_unsubscribe(&subscription) == ERROR_NONE);
+    task_event_group_release_bit(&eventGroup, app->actionBit);
+    task_event_group_release_bit(&eventGroup, resultBit);
+    task_event_group_release_bit(&eventGroup, app->callbackBit);
+    task_event_group_destruct(&eventGroup);
+    return 0;
+}
+
+}
