@@ -1,0 +1,526 @@
+#include "App.h"
+#include "Text.h"
+
+#include <app/event.h>
+#include <lvgl/fonts.h>
+#include <lvgl/lvgl.h>
+#include <lvgl/widgets/list.h>
+#include <lvgl/widgets/qr.h>
+#include <lvgl/widgets/toolbar.h>
+
+#include <algorithm>
+
+namespace mastodon {
+namespace {
+
+/** Characters of a post that a timeline row shows */
+constexpr size_t PREVIEW_LENGTH = 240;
+/** A paragraph of a post is split into focusable parts of about this size, so that keys can scroll through it */
+constexpr size_t PART_LENGTH = 200;
+constexpr int32_t PADDING = 6;
+
+App* appOf(lv_event_t* event) {
+    return static_cast<App*>(lv_event_get_user_data(event));
+}
+
+int32_t valueOf(lv_event_t* event) {
+    return static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(lv_event_get_current_target_obj(event))));
+}
+
+void setValue(lv_obj_t* obj, int32_t value) {
+    lv_obj_set_user_data(obj, reinterpret_cast<void*>(static_cast<intptr_t>(value)));
+}
+
+template <ActionType type>
+void onClicked(lv_event_t* event) {
+    pushAction(appOf(event), type);
+}
+
+void onRowClicked(lv_event_t* event) {
+    auto* app = appOf(event);
+    const int32_t index = valueOf(event);
+    if (index < 0 || static_cast<size_t>(index) >= app->statuses.size()) return;
+    pushAction(app, ActionType::Open, index, app->statuses[static_cast<size_t>(index)].cursorId);
+}
+
+void onEscape(lv_event_t* event) {
+    if (lv_event_get_key(event) == LV_KEY_ESC) pushAction(appOf(event), ActionType::Back);
+}
+
+void onClose(lv_event_t* event) {
+    app_event_emit_close(appOf(event)->appInstanceId);
+}
+
+lv_obj_t* createLabel(lv_obj_t* parent, const char* text, bool small = false) {
+    auto* label = lv_label_create(parent);
+    lv_obj_set_width(label, LV_PCT(100));
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+    lv_label_set_text(label, text);
+    if (small) {
+        lv_obj_set_style_text_font(label, lvgl_get_text_font(FONT_SIZE_SMALL), 0);
+        lv_obj_set_style_text_opa(label, LV_OPA_70, 0);
+    }
+    return label;
+}
+
+lv_obj_t* createSingleLine(lv_obj_t* parent, const char* text, bool small = false) {
+    auto* label = createLabel(parent, text, small);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(label, lv_font_get_line_height(lvgl_get_text_font(small ? FONT_SIZE_SMALL : FONT_SIZE_DEFAULT)));
+    return label;
+}
+
+/** A scrolling column below the toolbar */
+lv_obj_t* createPage(App* app) {
+    auto* page = lv_obj_create(app->container);
+    lv_obj_remove_style_all(page);
+    lv_obj_set_width(page, LV_PCT(100));
+    lv_obj_set_flex_grow(page, 1);
+    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(page, PADDING, 0);
+    lv_obj_set_style_pad_row(page, PADDING, 0);
+    lv_obj_set_scroll_dir(page, LV_DIR_VER);
+    return page;
+}
+
+lv_obj_t* createRow(lv_obj_t* parent) {
+    auto* row = lv_obj_create(parent);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_gap(row, PADDING, 0);
+    lv_obj_set_scrollable(row, false);
+    return row;
+}
+
+lv_obj_t* createToolbar(App* app, const char* title, bool back) {
+    auto* toolbar = lvgl_toolbar_create(app->container, title);
+    if (back) {
+        lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onClicked<ActionType::Back>, app);
+    } else {
+        lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClose, app);
+    }
+    return toolbar;
+}
+
+lv_obj_t* addAction(App* app, lv_obj_t* toolbar, const char* text, lv_event_cb_t callback) {
+    auto* button = lvgl_toolbar_add_text_button_action(toolbar, text, callback, app);
+    lv_obj_add_event_cb(button, onEscape, LV_EVENT_KEY, app);
+    return button;
+}
+
+lv_obj_t* createButton(App* app, lv_obj_t* parent, const char* text, lv_event_cb_t callback) {
+    auto* button = lv_button_create(parent);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_SHORT_CLICKED, app);
+    lv_obj_add_event_cb(button, onEscape, LV_EVENT_KEY, app);
+    auto* label = lv_label_create(button);
+    lv_label_set_text(label, text);
+    lv_obj_center(label);
+    return button;
+}
+
+lv_obj_t* createInput(App* app, lv_obj_t* parent, const char* value, const char* placeholder, uint32_t maxLength,
+                      bool oneLine) {
+    auto* input = lv_textarea_create(parent);
+    lv_textarea_set_one_line(input, oneLine);
+    lv_textarea_set_max_length(input, maxLength);
+    lv_textarea_set_placeholder_text(input, placeholder);
+    lv_textarea_set_text(input, value);
+    lv_obj_set_width(input, LV_PCT(100));
+    lv_obj_add_event_cb(input, onEscape, LV_EVENT_KEY, app);
+    return input;
+}
+
+void createNotice(App* app, lv_obj_t* parent) {
+    app->noticeLabel = createLabel(parent, "");
+    lv_obj_set_style_text_color(app->noticeLabel, lv_palette_main(LV_PALETTE_RED), LV_STATE_USER_1);
+    updateNotice(app);
+}
+
+const char* busyText(Operation operation) {
+    switch (operation) {
+        case Operation::Register: return "Contacting the server...";
+        case Operation::Exchange: return "Signing in...";
+        case Operation::Verify: return "Checking the account...";
+        case Operation::Public:
+        case Operation::Home: return "Loading...";
+        case Operation::Post: return "Sending...";
+        case Operation::Favourite:
+        case Operation::Boost: return "Updating...";
+        case Operation::Revoke: return "Signing out...";
+    }
+    return "";
+}
+
+bool signedIn(const App* app) {
+    return !app->credentials.token.empty();
+}
+
+/** Whether a post has a content warning or a filter that hides its text */
+bool concealed(const Status& status) {
+    return !status.spoiler.empty() || status.filtered;
+}
+
+/** Only the post open in the detail view can be revealed */
+bool hidden(const App* app, const Status& status) {
+    return concealed(status) && !app->revealed;
+}
+
+std::string warning(const Status& status) {
+    if (!status.spoiler.empty()) return status.spoiler;
+    return "Filtered" + (status.filterTitle.empty() ? std::string() : ": " + status.filterTitle);
+}
+
+std::string author(const Status& status) {
+    return (status.displayName.empty() ? status.account : status.displayName) + " @" + status.account;
+}
+
+/** "2024-05-01T12:34:56.000Z" becomes "2024-05-01 12:34" (UTC) */
+std::string date(const std::string& iso) {
+    if (iso.size() < 16 || iso[10] != 'T') return iso;
+    return iso.substr(0, 10) + " " + iso.substr(11, 5) + " UTC";
+}
+
+/** Shortens at a character boundary */
+std::string preview(const std::string& text, size_t length) {
+    if (text.size() <= length) return text;
+    size_t end = length;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
+    return text.substr(0, end) + "...";
+}
+
+std::string badges(const Status& status) {
+    std::string text;
+    auto add = [&](const char* badge) {
+        if (!text.empty()) text += "  ";
+        text += badge;
+    };
+    if (status.visibility != "public") add(status.visibility.c_str());
+    if (status.favourited) add(LV_SYMBOL_OK " Favourited");
+    if (status.reblogged) add(LV_SYMBOL_LOOP " Boosted");
+    if (status.hasMedia) add(LV_SYMBOL_IMAGE " Media");
+    if (status.hasPoll) add(LV_SYMBOL_LIST " Poll");
+    return text;
+}
+
+void renderSignIn(App* app) {
+    createToolbar(app, "Mastodon", false);
+    auto* page = createPage(app);
+    createLabel(page, "Server");
+    app->serverField = createInput(app, page, app->serverInput.c_str(), "mastodon.social", 253, true);
+    lv_obj_add_event_cb(app->serverField, onClicked<ActionType::StartSignIn>, LV_EVENT_READY, app);
+    createNotice(app, page);
+    // One under the other: side by side, the labels don't fit narrow screens
+    lv_obj_set_width(createButton(app, page, "Sign in", onClicked<ActionType::StartSignIn>), LV_PCT(100));
+    lv_obj_set_width(createButton(app, page, "Browse public posts", onClicked<ActionType::BrowsePublic>), LV_PCT(100));
+    createLabel(page,
+        "To sign in, scan a QR code with a phone and allow access there. "
+        "The access token is stored unencrypted on this device: anyone who can read its storage can use "
+        "your account until you sign out.", true);
+}
+
+void renderAuthorize(App* app) {
+    createToolbar(app, "Sign in", true);
+    auto* page = createPage(app);
+    const bool local = !app->redirectUri.empty();
+    if (local) {
+        createLabel(page, ("Scan the code with a phone on the same Wi-Fi as this device. Sign in to " +
+                           host(app->pending.origin) + " and allow access: this device then signs in by itself.")
+                              .c_str(), true);
+    } else {
+        if (!app->codeReason.empty()) createLabel(page, app->codeReason.c_str(), true);
+        createLabel(page, ("Scan the code, sign in to " + host(app->pending.origin) +
+                           " and allow access. Then type the authorization code that it shows.").c_str(), true);
+    }
+
+    auto* display = lv_display_get_default();
+    int32_t side = 200;
+    if (display != nullptr) {
+        side = std::min(lv_display_get_horizontal_resolution(display), lv_display_get_vertical_resolution(display)) -
+               4 * PADDING;
+    }
+    auto* qr = lvgl_qr_create(page);
+    // The code is drawn centered in the view
+    lv_obj_set_size(qr, LV_PCT(100), side);
+    if (lvgl_qr_set_data(qr, app->authUrl.c_str()) != ERROR_NONE) {
+        lv_obj_delete(qr);
+        createLabel(page, "The address doesn't fit in a QR code. Open it on another device instead:");
+    } else if (lvgl_qr_get_min_size(qr) > side) {
+        lv_obj_delete(qr);
+        createLabel(page, "The QR code is too large for this screen. Open the address on another device instead:");
+    }
+    createLabel(page, app->authUrl.c_str(), true);
+
+    if (local) {
+        createNotice(app, page);
+        if (!app->busy) createLabel(page, "Waiting for your phone...");
+        auto* button = createButton(app, page, "Type a code instead", onClicked<ActionType::UseCode>);
+        lv_obj_set_width(button, LV_PCT(100));
+        return;
+    }
+    createLabel(page, "Authorization code");
+    app->codeField = createInput(app, page, app->codeInput.c_str(), "Code", 128, true);
+    lv_obj_add_event_cb(app->codeField, onClicked<ActionType::SubmitCode>, LV_EVENT_READY, app);
+    createNotice(app, page);
+    lv_obj_set_width(createButton(app, page, "Continue", onClicked<ActionType::SubmitCode>), LV_PCT(100));
+}
+
+void onRowFocused(lv_event_t* event) {
+    appOf(event)->focusedRow = valueOf(event);
+}
+
+void renderTimeline(App* app) {
+    std::string title = !signedIn(app) ? host(app->credentials.origin) : (app->feed == Feed::Home ? "Home" : "Public");
+    auto* toolbar = createToolbar(app, title.c_str(), false);
+    if (signedIn(app)) {
+        addAction(app, toolbar, app->feed == Feed::Home ? "Public" : "Home", onClicked<ActionType::SwitchFeed>);
+        addAction(app, toolbar, LV_SYMBOL_EDIT, onClicked<ActionType::NewPost>);
+        addAction(app, toolbar, LV_SYMBOL_REFRESH, onClicked<ActionType::Refresh>);
+        addAction(app, toolbar, LV_SYMBOL_POWER, onClicked<ActionType::AskSignOut>);
+    } else {
+        addAction(app, toolbar, LV_SYMBOL_REFRESH, onClicked<ActionType::Refresh>);
+        addAction(app, toolbar, "Sign in", onClicked<ActionType::ShowSignIn>);
+    }
+
+    createNotice(app, app->container);
+    lv_obj_set_style_pad_hor(app->noticeLabel, PADDING, 0);
+
+    if (app->statuses.empty()) {
+        auto* page = createPage(app);
+        lv_obj_set_flex_align(page, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        // A page of hidden posts only has the older posts behind it
+        auto* label = createLabel(page, app->busy || app->moreAvailable ? "" : "No posts to show");
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        if (app->moreAvailable && !app->reachedLimit) {
+            createButton(app, page, LV_SYMBOL_DOWN " Load older posts", onClicked<ActionType::LoadMore>);
+        }
+        createButton(app, page, "Refresh", onClicked<ActionType::Refresh>);
+        return;
+    }
+
+    auto* list = lvgl_list_create(app->container);
+    lv_obj_set_width(list, LV_PCT(100));
+    lv_obj_set_flex_grow(list, 1);
+    const int32_t lineHeight = lv_font_get_line_height(lvgl_get_text_font(FONT_SIZE_DEFAULT));
+    const auto count = static_cast<int32_t>(app->statuses.size());
+    const int32_t focus = std::clamp<int32_t>(app->focusedRow, 0, count);
+    lv_obj_t* focused = nullptr;
+    for (int32_t i = 0; i < count; i++) {
+        const auto& status = app->statuses[static_cast<size_t>(i)];
+        auto* row = lvgl_list_add_button(list, nullptr, nullptr);
+        lv_obj_set_height(row, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
+        setValue(row, i);
+        lv_obj_add_event_cb(row, onRowClicked, LV_EVENT_SHORT_CLICKED, app);
+        lv_obj_add_event_cb(row, onRowFocused, LV_EVENT_FOCUSED, app);
+        lv_obj_add_event_cb(row, onEscape, LV_EVENT_KEY, app);
+
+        if (!status.boostedBy.empty()) {
+            createSingleLine(row, (LV_SYMBOL_LOOP " " + status.boostedBy + " boosted").c_str(), true);
+        }
+        createSingleLine(row, author(status).c_str(), true);
+        // Rows keep their warnings even when the open post was revealed
+        const std::string text = concealed(status) ? LV_SYMBOL_WARNING " " + warning(status)
+                                                    : preview(status.content, PREVIEW_LENGTH);
+        auto* body = createLabel(row, text.empty() ? "(no text)" : text.c_str());
+        lv_label_set_long_mode(body, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_height(body, LV_SIZE_CONTENT);
+        lv_obj_set_style_max_height(body, lineHeight * 4, 0);
+        const std::string meta = badges(status);
+        if (!meta.empty()) createSingleLine(row, meta.c_str(), true);
+        if (i == focus) focused = row;
+    }
+    if (app->moreAvailable && !app->reachedLimit) {
+        auto* row = lvgl_list_add_button(list, LV_SYMBOL_DOWN, "Load older posts");
+        setValue(row, count);
+        lv_obj_add_event_cb(row, onClicked<ActionType::LoadMore>, LV_EVENT_SHORT_CLICKED, app);
+        lv_obj_add_event_cb(row, onRowFocused, LV_EVENT_FOCUSED, app);
+        lv_obj_add_event_cb(row, onEscape, LV_EVENT_KEY, app);
+        if (focus == count) focused = row;
+    } else if (app->reachedLimit) {
+        lvgl_list_add_text(list, "Refresh to start again from the newest posts");
+    }
+    lvgl_list_hide_last_divider(list);
+    if (focused != nullptr) {
+        lv_group_focus_obj(focused);
+        lv_obj_update_layout(list);
+        lv_obj_scroll_to_view(focused, LV_ANIM_OFF);
+    }
+}
+
+/** A focusable part of a post: moving the focus scrolls to it */
+void createPart(lv_obj_t* parent, const std::string& text) {
+    auto* label = createLabel(parent, text.c_str());
+    lv_obj_set_scroll_on_focus(label, true);
+    lv_group_t* group = lv_group_get_default();
+    if (group != nullptr) lv_group_add_obj(group, label);
+}
+
+void createContent(lv_obj_t* parent, const std::string& content) {
+    size_t start = 0;
+    while (start <= content.size()) {
+        size_t end = content.find('\n', start);
+        if (end == std::string::npos) end = content.size();
+        std::string paragraph = content.substr(start, end - start);
+        while (paragraph.size() > PART_LENGTH * 3 / 2) {
+            size_t cut = paragraph.rfind(' ', PART_LENGTH);
+            if (cut == std::string::npos || cut == 0) cut = PART_LENGTH;
+            while (cut > 0 && (static_cast<unsigned char>(paragraph[cut]) & 0xc0) == 0x80) --cut;
+            if (cut == 0) break;
+            createPart(parent, paragraph.substr(0, cut));
+            paragraph.erase(0, paragraph[cut] == ' ' ? cut + 1 : cut);
+        }
+        if (!paragraph.empty()) createPart(parent, paragraph);
+        start = end + 1;
+    }
+}
+
+void renderDetail(App* app) {
+    createToolbar(app, "Post", true);
+    auto* page = createPage(app);
+    if (app->selected >= app->statuses.size()) return;
+    const auto& status = app->statuses[app->selected];
+
+    if (!status.boostedBy.empty()) {
+        createLabel(page, (LV_SYMBOL_LOOP " Boosted by " + status.boostedBy).c_str(), true);
+    }
+    createLabel(page, status.displayName.empty() ? status.account.c_str() : status.displayName.c_str());
+    createLabel(page, ("@" + status.account).c_str(), true);
+    createLabel(page, (date(status.createdAt) + "  " + status.visibility).c_str(), true);
+
+    createNotice(app, page);
+    if (signedIn(app)) {
+        auto* actions = createRow(page);
+        createButton(app, actions, LV_SYMBOL_EDIT " Reply", onClicked<ActionType::Reply>);
+        createButton(app, actions, status.favourited ? LV_SYMBOL_CLOSE " Unfavourite" : LV_SYMBOL_OK " Favourite",
+                     onClicked<ActionType::Favourite>);
+        if (canBoost(status)) {
+            createButton(app, actions, status.reblogged ? LV_SYMBOL_CLOSE " Unboost" : LV_SYMBOL_LOOP " Boost",
+                         onClicked<ActionType::Boost>);
+        }
+    }
+
+    if (!status.spoiler.empty() || status.filtered) {
+        auto* cw = createLabel(page, (LV_SYMBOL_WARNING " " + warning(status)).c_str());
+        lv_obj_set_style_text_color(cw, lv_palette_main(LV_PALETTE_ORANGE), 0);
+        createButton(app, page, app->revealed ? "Hide post" : "Show post", onClicked<ActionType::Reveal>);
+    }
+    if (!hidden(app, status)) {
+        createContent(page, status.content.empty() ? std::string("(no text)") : status.content);
+    }
+    if (status.truncated) createLabel(page, "Part of this post was too long to show.", true);
+    if (status.hasMedia) createLabel(page, LV_SYMBOL_IMAGE " Has attachments, which this app doesn't show.", true);
+    if (status.hasPoll) createLabel(page, LV_SYMBOL_LIST " Has a poll, which this app doesn't show.", true);
+}
+
+void updateCounter(App* app) {
+    if (app->counter == nullptr || app->textField == nullptr) return;
+    // Characters as the server counts them, roughly: it counts links as 23
+    size_t characters = 0;
+    for (const char* c = lv_textarea_get_text(app->textField); *c != '\0'; ++c) {
+        if ((static_cast<unsigned char>(*c) & 0xc0) != 0x80) characters++;
+    }
+    lv_label_set_text_fmt(app->counter, "%u / %u", static_cast<unsigned>(characters),
+                          static_cast<unsigned>(MAX_POST_LENGTH));
+}
+
+void onTextChanged(lv_event_t* event) {
+    updateCounter(appOf(event));
+}
+
+void renderCompose(App* app) {
+    const bool reply = !app->replyToId.empty();
+    createToolbar(app, reply ? "Reply" : "New post", true);
+    auto* page = createPage(app);
+    if (reply) {
+        createLabel(page, ("To @" + app->replyToAccount + ", visible to: " + app->draftVisibility).c_str(), true);
+    } else {
+        createLabel(page, "Visible to: your account's default", true);
+    }
+    app->spoilerField = createInput(app, page, app->draftSpoiler.c_str(), "Content warning (optional)", 100, true);
+    app->textField = createInput(app, page, app->draftText.c_str(), "What's on your mind?", MAX_POST_LENGTH, false);
+    lv_obj_set_height(app->textField, lv_font_get_line_height(lvgl_get_text_font(FONT_SIZE_DEFAULT)) * 4 + 2 * PADDING);
+    lv_obj_add_event_cb(app->textField, onTextChanged, LV_EVENT_VALUE_CHANGED, app);
+    app->counter = createLabel(page, "", true);
+    updateCounter(app);
+    createNotice(app, page);
+    lv_obj_set_width(createButton(app, page, LV_SYMBOL_UPLOAD " Send", onClicked<ActionType::Send>), LV_PCT(100));
+    lv_group_focus_obj(app->textField);
+}
+
+void forgetWidgets(App* app) {
+    app->noticeLabel = nullptr;
+    app->serverField = nullptr;
+    app->codeField = nullptr;
+    app->textField = nullptr;
+    app->spoilerField = nullptr;
+    app->counter = nullptr;
+}
+
+}
+
+void pushAction(App* app, ActionType type, int32_t value, std::string id) {
+    app->actions.push_back({ type, value, std::move(id) });
+    task_event_group_signal(app->eventGroup, app->actionBit);
+}
+
+void updateNotice(App* app) {
+    if (app->noticeLabel == nullptr) return;
+    const bool showBusy = app->notice.empty() && app->busy;
+    const std::string text = showBusy ? busyText(app->busyOperation) : app->notice;
+    lv_label_set_text(app->noticeLabel, text.c_str());
+    lv_obj_set_hidden(app->noticeLabel, text.empty());
+    if (app->noticeError && !showBusy) {
+        lv_obj_add_state(app->noticeLabel, LV_STATE_USER_1);
+    } else {
+        lv_obj_remove_state(app->noticeLabel, LV_STATE_USER_1);
+    }
+}
+
+void readInputs(App* app) {
+    if (app->serverField != nullptr) app->serverInput = lv_textarea_get_text(app->serverField);
+    if (app->codeField != nullptr) app->codeInput = lv_textarea_get_text(app->codeField);
+    if (app->textField != nullptr) app->draftText = lv_textarea_get_text(app->textField);
+    if (app->spoilerField != nullptr) app->draftSpoiler = lv_textarea_get_text(app->spoilerField);
+}
+
+void render(App* app) {
+    if (app->container == nullptr) return;
+    // New widgets would join the focus group of the dialog
+    if (app->dialogOpen) {
+        app->renderPending = true;
+        return;
+    }
+    app->renderPending = false;
+    forgetWidgets(app);
+    lv_obj_clean(app->container);
+    switch (app->view) {
+        case View::SignIn: renderSignIn(app); break;
+        case View::Authorize: renderAuthorize(app); break;
+        case View::Timeline: renderTimeline(app); break;
+        case View::Detail: renderDetail(app); break;
+        case View::Compose: renderCompose(app); break;
+    }
+}
+
+void createWidgets(lv_obj_t* parent, void* userData) {
+    auto* app = static_cast<App*>(userData);
+    lv_obj_set_scrollable(parent, false);
+    // Dialogs are added to the parent, so views are built in a container that can be emptied
+    app->container = lv_obj_create(parent);
+    lv_obj_remove_style_all(app->container);
+    lv_obj_set_size(app->container, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_flex_flow(app->container, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollable(app->container, false);
+    app->dialogOpen = false;
+    render(app);
+}
+
+void destroyWidgets(void* userData) {
+    auto* app = static_cast<App*>(userData);
+    readInputs(app);
+    forgetWidgets(app);
+    app->container = nullptr;
+}
+
+}
