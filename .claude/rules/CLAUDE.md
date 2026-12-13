@@ -25,7 +25,7 @@ Simulator builds use their matching host toolchain instead. On Windows, build Li
 
 ```sh
 ./tt app build --path Apps/MusicPlayer --architecture esp32s3   # one platform
-./tt app build --path Apps/MusicPlayer                          # all platforms in target.platforms that this host can build
+cd Apps/MusicPlayer && ../../tt app build --path .              # all platforms in its target.platforms that this host can build (run from the app: from the root, tt reads the first Apps/*/manifest.properties)
 ./tt app clean --path Apps/MusicPlayer
 ./tt host <device-ip>                                           # store the device host for run/install
 ./tt app bir --path Apps/MusicPlayer -a esp32s3                 # build, install, run on the device

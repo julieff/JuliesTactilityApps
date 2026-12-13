@@ -20,6 +20,12 @@ bool readText(JsonReader* reader, std::string& out, bool& truncated, size_t limi
     return true;
 }
 
+/** Drops a tag that the cut of truncated content left open, so that no part of a tag is shown */
+void dropOpenTag(std::string& html) {
+    const size_t open = html.rfind('<');
+    if (open != std::string::npos && html.find('>', open) == std::string::npos) html.erase(open);
+}
+
 bool readExactText(JsonReader* reader, std::string& out, size_t limit) {
     bool truncated = false;
     return readText(reader, out, truncated, limit) && !truncated;
@@ -112,7 +118,12 @@ bool readStatus(JsonReader* reader, Status& status, bool& hide, bool nested) {
         if (json_key_equals(key, size, "id")) {
             if (!readExactText(reader, status.id, 256)) return false;
         } else if (json_key_equals(key, size, "content")) {
-            if (!readText(reader, status.content, status.truncated)) return false;
+            bool cut = false;
+            if (!readText(reader, status.content, cut)) return false;
+            if (cut) {
+                dropOpenTag(status.content);
+                status.truncated = true;
+            }
         } else if (json_key_equals(key, size, "spoiler_text")) {
             if (!readText(reader, status.spoiler, status.truncated, 1024)) return false;
         } else if (json_key_equals(key, size, "visibility")) {
@@ -146,6 +157,7 @@ bool readStatus(JsonReader* reader, Status& status, bool& hide, bool nested) {
     if (hasReblog) {
         reblog.boostedBy = status.displayName.empty() ? status.account : status.displayName;
         reblog.filtered |= status.filtered;
+        reblog.truncated |= status.truncated;
         if (reblog.filterTitle.empty()) reblog.filterTitle = status.filterTitle;
         reblog.cursorId = status.id;
         status = std::move(reblog);
@@ -155,16 +167,19 @@ bool readStatus(JsonReader* reader, Status& status, bool& hide, bool nested) {
 
 }
 
-bool parseTimeline(const std::string& json, std::vector<Status>& out, std::string& error) {
+bool parseTimeline(const std::string& json, tt::std::vector<Status>& out, std::string& error, size_t& received,
+                   std::string& nextCursor) {
     JsonReader reader;
     json_reader_init_memory(&reader, json.data(), json.size());
-    std::vector<Status> parsed;
+    tt::std::vector<Status> parsed;
+    size_t count = 0;
+    std::string lastId;
     if (!json_reader_enter_array(&reader)) {
         error = "Expected a timeline";
         return false;
     }
     while (json_reader_next_item(&reader)) {
-        if (parsed.size() >= MAX_STATUSES) {
+        if (count >= MAX_STATUSES) {
             error = "Too many statuses";
             return false;
         }
@@ -174,6 +189,8 @@ bool parseTimeline(const std::string& json, std::vector<Status>& out, std::strin
             error = "Invalid status";
             return false;
         }
+        count++;
+        lastId = status.cursorId;
         if (!hide) parsed.push_back(std::move(status));
     }
     if (!json_reader_finish(&reader)) {
@@ -181,6 +198,8 @@ bool parseTimeline(const std::string& json, std::vector<Status>& out, std::strin
         return false;
     }
     out = std::move(parsed);
+    received = count;
+    nextCursor = std::move(lastId);
     error.clear();
     return true;
 }

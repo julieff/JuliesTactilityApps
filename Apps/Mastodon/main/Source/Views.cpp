@@ -36,9 +36,11 @@ void onClicked(lv_event_t* event) {
     pushAction(appOf(event), type);
 }
 
-template <ActionType type>
-void onValueClicked(lv_event_t* event) {
-    pushAction(appOf(event), type, valueOf(event));
+void onRowClicked(lv_event_t* event) {
+    auto* app = appOf(event);
+    const int32_t index = valueOf(event);
+    if (index < 0 || static_cast<size_t>(index) >= app->statuses.size()) return;
+    pushAction(app, ActionType::Open, index, app->statuses[static_cast<size_t>(index)].cursorId);
 }
 
 void onEscape(lv_event_t* event) {
@@ -154,8 +156,14 @@ bool signedIn(const App* app) {
     return !app->credentials.token.empty();
 }
 
+/** Whether a post has a content warning or a filter that hides its text */
+bool concealed(const Status& status) {
+    return !status.spoiler.empty() || status.filtered;
+}
+
+/** Only the post open in the detail view can be revealed */
 bool hidden(const App* app, const Status& status) {
-    return (!status.spoiler.empty() || status.filtered) && !app->revealed;
+    return concealed(status) && !app->revealed;
 }
 
 std::string warning(const Status& status) {
@@ -280,8 +288,12 @@ void renderTimeline(App* app) {
     if (app->statuses.empty()) {
         auto* page = createPage(app);
         lv_obj_set_flex_align(page, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        auto* label = createLabel(page, app->busy ? "" : "No posts to show");
+        // A page of hidden posts only has the older posts behind it
+        auto* label = createLabel(page, app->busy || app->moreAvailable ? "" : "No posts to show");
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        if (app->moreAvailable && !app->reachedLimit) {
+            createButton(app, page, LV_SYMBOL_DOWN " Load older posts", onClicked<ActionType::LoadMore>);
+        }
         createButton(app, page, "Refresh", onClicked<ActionType::Refresh>);
         return;
     }
@@ -299,7 +311,7 @@ void renderTimeline(App* app) {
         lv_obj_set_height(row, LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
         setValue(row, i);
-        lv_obj_add_event_cb(row, onValueClicked<ActionType::Open>, LV_EVENT_SHORT_CLICKED, app);
+        lv_obj_add_event_cb(row, onRowClicked, LV_EVENT_SHORT_CLICKED, app);
         lv_obj_add_event_cb(row, onRowFocused, LV_EVENT_FOCUSED, app);
         lv_obj_add_event_cb(row, onEscape, LV_EVENT_KEY, app);
 
@@ -307,8 +319,9 @@ void renderTimeline(App* app) {
             createSingleLine(row, (LV_SYMBOL_LOOP " " + status.boostedBy + " boosted").c_str(), true);
         }
         createSingleLine(row, author(status).c_str(), true);
-        const std::string text = hidden(app, status) ? LV_SYMBOL_WARNING " " + warning(status)
-                                                      : preview(status.content, PREVIEW_LENGTH);
+        // Rows keep their warnings even when the open post was revealed
+        const std::string text = concealed(status) ? LV_SYMBOL_WARNING " " + warning(status)
+                                                    : preview(status.content, PREVIEW_LENGTH);
         auto* body = createLabel(row, text.empty() ? "(no text)" : text.c_str());
         lv_label_set_long_mode(body, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_height(body, LV_SIZE_CONTENT);
@@ -446,8 +459,8 @@ void forgetWidgets(App* app) {
 
 }
 
-void pushAction(App* app, ActionType type, int32_t value) {
-    app->actions.push_back({ type, value });
+void pushAction(App* app, ActionType type, int32_t value, std::string id) {
+    app->actions.push_back({ type, value, std::move(id) });
     task_event_group_signal(app->eventGroup, app->actionBit);
 }
 

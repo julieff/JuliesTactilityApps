@@ -34,11 +34,11 @@ The authorization code travels from the phone to the device over plain HTTP on t
 
 The app asks for these permissions: reading your account and posts, writing posts, and favouriting. Sign-in uses PKCE (RFC 7636) with secure random numbers from the device's hardware random number generator (`/dev/urandom` on the simulator). Mastodon has supported PKCE since 4.3. Older servers ignore it, and then the code and the app's registration secret alone protect the exchange.
 
-**The access token is stored unencrypted** in the app's data folder on the device, together with the server address and the app registration. Tactility's storage has no file permissions, so anyone who can read the device's storage or its SD card can use your account until you sign out or revoke the token. The app shows this before you sign in. The token is never logged, and requests to the server don't follow redirects, so it is only sent to the server you entered.
+**The access token is stored unencrypted** in the app's data folder on the device, together with the server address and the app registration. Tactility's storage has no file permissions, so anyone who can read the device's storage or its SD card can use your account until you sign out or revoke the token. On the simulator, which uses the host's file system, the file is created readable only by its owner. The app shows this before you sign in. The token is never logged, and requests to the server don't follow redirects, so it is only sent to the server you entered.
 
 ## Sign out
 
-The power button on the timeline signs out. The app asks the server to revoke the token and then deletes the saved sign-in. If the server doesn't confirm the revocation (for example while offline), the app is still signed out on the device and tells you so. Revoke "Tactility Mastodon" under **Preferences → Account → Authorized apps** on the server's website to be sure.
+The power button on the timeline signs out. The app deletes the saved sign-in as soon as you confirm, then asks the server to revoke the token. If the server doesn't confirm the revocation (for example while offline), the app is still signed out on the device and tells you so. If the app closes before the revocation finishes, the token stays valid on the server. Revoke "Tactility Mastodon" under **Preferences → Account → Authorized apps** on the server's website to be sure.
 
 ## Posting
 

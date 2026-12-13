@@ -158,6 +158,16 @@ int main() {
     job.cursor = "1&limit=999";
     assert(!execute(http, job).error.empty());
 
+    // A 401 on the public timeline asks for a sign-in only when no token was sent
+    job = {};
+    job.operation = Operation::Public;
+    job.credentials = {"https://social.example", "", "", ""};
+    responses.push_back(failed(401, "HTTP 401", false));
+    assert(execute(http, job).error == "This server only shows its public timeline to signed-in users");
+    job.credentials.token = "token";
+    responses.push_back(failed(401, "HTTP 401", false));
+    assert(execute(http, job).error == "HTTP 401");
+
     // The public timeline works without an account, and explains when the server requires one
     job = {};
     job.operation = Operation::Public;

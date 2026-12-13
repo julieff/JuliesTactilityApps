@@ -4,7 +4,7 @@
 #include "Status.h"
 #include "Storage.h"
 
-#include <vector>
+#include <tactility/std/vector.hpp>
 
 namespace mastodon {
 
@@ -35,7 +35,10 @@ struct ApiResult {
     Operation operation = Operation::Public;
     Credentials credentials;
     Account account;
-    std::vector<Status> statuses;
+    tt::std::vector<Status> statuses;
+    /** Timeline: statuses on the page before filtering, and the max_id of the next older page */
+    size_t received = 0;
+    std::string nextCursor;
     /** The HTTP status, 0 when no response arrived */
     int httpStatus = 0;
     std::string error;

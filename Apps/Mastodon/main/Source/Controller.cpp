@@ -72,6 +72,26 @@ void clearDraft(App* app) {
     app->draftKeyFor.clear();
 }
 
+/** What the draft says, so that an edit after sending is told apart from the text that was sent */
+std::string draftFingerprint(const App* app) {
+    return app->draftText + '\x1f' + app->draftSpoiler + '\x1f' + app->replyToId;
+}
+
+/** Actions that send requests with the token, which are not started once sign-out was confirmed */
+bool usesToken(ActionType type) {
+    switch (type) {
+        case ActionType::Refresh:
+        case ActionType::LoadMore:
+        case ActionType::SwitchFeed:
+        case ActionType::Favourite:
+        case ActionType::Boost:
+        case ActionType::Send:
+            return true;
+        default:
+            return false;
+    }
+}
+
 /** What handling an action needs done outside of the LVGL lock */
 struct Effects {
     /** Cancel the running request */
@@ -79,6 +99,8 @@ struct Effects {
     bool stopCallback = false;
     /** Start the callback server and register the app for a sign-in */
     bool startSignIn = false;
+    /** Remove the saved sign-in from the device */
+    bool removeStored = false;
 };
 
 /** Leaves the callback server running: the caller stops it, without the LVGL lock */
@@ -211,7 +233,7 @@ void startPost(App* app) {
     }
     // The same draft is sent with the same key, so that a server that received it already ignores it.
     // An edited draft is a new post.
-    const std::string fingerprint = app->draftText + '\x1f' + app->draftSpoiler + '\x1f' + app->replyToId;
+    const std::string fingerprint = draftFingerprint(app);
     if (app->draftKey.empty() || app->draftKeyFor != fingerprint) {
         app->draftKey = randomKey();
         app->draftKeyFor = fingerprint;
@@ -305,6 +327,11 @@ Effects goBack(App* app) {
 Effects apply(App* app, const Action& action, bool& changed) {
     changed = true;
     Effects effects;
+    if (app->signingOut && usesToken(action.type)) {
+        setNotice(app, "Wait for the sign-out to finish", true);
+        changed = false;
+        return effects;
+    }
     switch (action.type) {
         case ActionType::Back:
             return goBack(app);
@@ -336,8 +363,8 @@ Effects apply(App* app, const Action& action, bool& changed) {
             changed = false;
             break;
         case ActionType::LoadMore:
-            if (!timelinePending(app) && !app->statuses.empty()) {
-                app->queue.push_back(timelineJob(app, app->statuses.back().cursorId));
+            if (!timelinePending(app) && app->moreAvailable && !app->reachedLimit && !app->olderCursor.empty()) {
+                app->queue.push_back(timelineJob(app, app->olderCursor));
             }
             changed = false;
             break;
@@ -354,14 +381,23 @@ Effects apply(App* app, const Action& action, bool& changed) {
             effects.cancel = app->busy && isTimeline(app->busyOperation);
             break;
         }
-        case ActionType::Open:
-            if (action.value < 0 || static_cast<size_t>(action.value) >= app->statuses.size()) break;
-            app->selected = static_cast<size_t>(action.value);
-            app->focusedRow = action.value;
+        case ActionType::Open: {
+            // The post is found by its id: the list may have changed since the row was tapped
+            size_t index = app->statuses.size();
+            for (size_t i = 0; i < app->statuses.size(); ++i) {
+                if (app->statuses[i].cursorId == action.id) {
+                    index = i;
+                    break;
+                }
+            }
+            if (index == app->statuses.size()) break;
+            app->selected = index;
+            app->focusedRow = static_cast<int32_t>(index);
             app->revealed = false;
             app->view = View::Detail;
             clearNotice(app);
             break;
+        }
         case ActionType::Reveal:
             app->revealed = !app->revealed;
             break;
@@ -412,6 +448,9 @@ Effects apply(App* app, const Action& action, bool& changed) {
             job.credentials = app->credentials;
             app->queue.push_back(std::move(job));
             clearNotice(app);
+            // Removed now rather than after the revocation, which an app close can interrupt
+            app->signingOut = true;
+            effects.removeStored = true;
             changed = false;
             effects.cancel = app->busy && app->busyOperation != Operation::Post;
             break;
@@ -424,6 +463,7 @@ void finishSignOut(App* app, const ApiResult& result, bool removed) {
     app->credentials = {};
     app->account = {};
     app->unsaved = false;
+    app->signingOut = false;
     app->statuses.clear();
     app->moreAvailable = false;
     app->reachedLimit = false;
@@ -442,6 +482,9 @@ void finishSignOut(App* app, const ApiResult& result, bool removed) {
 }
 
 void applyTimeline(App* app, ApiResult& result, bool& changed) {
+    changed = false;
+    // A page of another server is old: the server was changed while it was loading
+    if (result.credentials.origin != app->credentials.origin) return;
     changed = app->view == View::Timeline;
     if (!result.error.empty()) {
         setNotice(app, result.error, true);
@@ -449,7 +492,6 @@ void applyTimeline(App* app, ApiResult& result, bool& changed) {
     }
     const Feed resultFeed = result.operation == Operation::Home ? Feed::Home : Feed::Public;
     if (resultFeed != app->feed && signedIn(app)) return;
-    const size_t received = result.statuses.size();
     if (app->runningCursor.empty()) {
         app->statuses = std::move(result.statuses);
         app->focusedRow = 0;
@@ -466,13 +508,13 @@ void applyTimeline(App* app, ApiResult& result, bool& changed) {
             if (!known) app->statuses.push_back(std::move(status));
         }
     }
-    // An empty page is the end of the timeline
-    app->moreAvailable = received > 0;
+    // An empty page is the end of the timeline. Pages of hidden posts are not: their statuses are not shown.
+    app->moreAvailable = result.received > 0;
+    app->olderCursor = app->moreAvailable ? result.nextCursor : std::string();
     if (app->statuses.size() >= MAX_TIMELINE) {
         app->statuses.resize(MAX_TIMELINE);
         app->reachedLimit = true;
     }
-    if (app->statuses.empty()) app->moreAvailable = false;
 }
 
 }
@@ -507,7 +549,7 @@ void startApp(App* app) {
 
 void handleActions(App* app) {
     lvgl_lock();
-    std::vector<Action> actions;
+    tt::std::vector<Action> actions;
     actions.swap(app->actions);
     lvgl_unlock();
 
@@ -521,6 +563,7 @@ void handleActions(App* app) {
         // These wait for tasks, so without the LVGL lock
         if (effects.cancel) app->worker.cancel();
         if (effects.stopCallback) app->callback.stop();
+        if (effects.removeStored) app->storageRemoved = removeCredentials();
         std::string state;
         std::string redirectUri;
         if (effects.startSignIn) {
@@ -549,17 +592,16 @@ void handleResult(App* app) {
 
     // Storage is written before the LVGL lock is taken
     bool saved = false;
-    bool removed = false;
     const bool signInVerified = result.operation == Operation::Verify && result.error.empty() &&
                                 app->verifyPurpose == VerifyPurpose::SignIn;
     if (signInVerified) saved = saveCredentials(result.credentials);
-    if (result.operation == Operation::Revoke) removed = removeCredentials();
     // A server that doesn't accept the local callback as a redirect URI: register again for the code alone
     const bool registerForCode = result.operation == Operation::Register && result.httpStatus == 422 &&
                                  !app->redirectUri.empty();
-    // The authorization from the browser was used up: a new attempt has to be scanned again
+    // A failed registration ends the attempt, and so does the authorization from the browser being used up
+    const bool registerFailed = result.operation == Operation::Register && !result.error.empty();
     const bool exchangeFailed = result.operation == Operation::Exchange && !result.error.empty();
-    if (registerForCode || exchangeFailed) app->callback.stop();
+    if (registerFailed || exchangeFailed) app->callback.stop();
 
     lvgl_lock();
     readInputs(app);
@@ -619,8 +661,16 @@ void handleResult(App* app) {
         case Operation::Verify:
             if (app->verifyPurpose == VerifyPurpose::SignIn) {
                 if (!result.error.empty()) {
-                    setNotice(app, "The account could not be checked: " + result.error, true);
                     app->pending.token.clear();
+                    // The code was used up by the exchange, and the local callback has stopped: type a new code
+                    if (!app->redirectUri.empty()) {
+                        useCode(app, "");
+                        setNotice(app, "The account could not be checked (" + result.error +
+                                           "). Scan the code again and type the code that the server shows.", true);
+                        changed = app->view == View::Authorize;
+                    } else {
+                        setNotice(app, "The account could not be checked: " + result.error, true);
+                    }
                     break;
                 }
                 app->credentials = result.credentials;
@@ -656,13 +706,18 @@ void handleResult(App* app) {
             break;
         case Operation::Post:
             if (result.error.empty()) {
-                const bool composing = app->view == View::Compose;
-                clearDraft(app);
-                setNotice(app, "Posted", false);
-                if (composing) {
-                    app->view = app->composeReturn == View::Detail && app->selected < app->statuses.size()
-                                    ? View::Detail : View::Timeline;
-                    changed = true;
+                // A draft edited while the post was sent is not the post that was sent: it stays open
+                const bool revised = draftFingerprint(app) != app->draftKeyFor;
+                setNotice(app, revised ? "Posted the earlier version. Your newer edits are still open." : "Posted",
+                          false);
+                if (!revised) {
+                    const bool composing = app->view == View::Compose;
+                    clearDraft(app);
+                    if (composing) {
+                        app->view = app->composeReturn == View::Detail && app->selected < app->statuses.size()
+                                        ? View::Detail : View::Timeline;
+                        changed = true;
+                    }
                 }
             } else if (result.uncertain) {
                 setNotice(app, "The post may have been published (" + result.error +
@@ -685,7 +740,7 @@ void handleResult(App* app) {
             changed = app->view == View::Detail || app->view == View::Timeline;
             break;
         case Operation::Revoke:
-            finishSignOut(app, result, removed);
+            finishSignOut(app, result, app->storageRemoved);
             changed = true;
             break;
     }

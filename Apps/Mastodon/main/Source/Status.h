@@ -1,5 +1,7 @@
 #pragma once
 
+#include <tactility/std/vector.hpp>
+
 #include <string>
 #include <vector>
 
@@ -35,10 +37,12 @@ struct Account {
 };
 
 /**
- * Parsing is transactional: on failure, out is unchanged.
- * Statuses that a server-side filter with the "hide" action matched are left out.
+ * Parsing is transactional: on failure, the outputs are unchanged.
+ * Statuses that a server-side filter with the "hide" action matched are left out of out, but counted in received,
+ * and nextCursor is the id of the last status of the page, hidden or not.
  */
-bool parseTimeline(const std::string& json, std::vector<Status>& out, std::string& error);
+bool parseTimeline(const std::string& json, tt::std::vector<Status>& out, std::string& error, size_t& received,
+                   std::string& nextCursor);
 bool parseAccount(const std::string& json, Account& out);
 /** Reads a non-empty string member of a top-level object, which must be present once */
 bool jsonObjectString(const std::string& json, const char* name, std::string& out);

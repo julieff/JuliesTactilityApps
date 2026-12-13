@@ -25,8 +25,8 @@ bool Worker::start(Job newJob) {
     job = std::move(newJob);
     result = {};
     done = false;
-    http = std::make_unique<Http>();
-    if (http->valid()) {
+    http.reset(tt::newObject<Http>());
+    if (http != nullptr && http->valid()) {
         thread = thread_alloc_full("mastodon_http", STACK_SIZE, threadMain, this, tskNO_AFFINITY);
         if (thread != nullptr && thread_start(thread) == ERROR_NONE) return true;
         if (thread != nullptr) thread_free(thread);

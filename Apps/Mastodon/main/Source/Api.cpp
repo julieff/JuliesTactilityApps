@@ -160,7 +160,8 @@ ApiResult execute(Http& http, const Job& job) {
     result.uncertain = response.uncertain;
     if (!response.error.empty()) {
         result.error = response.error;
-        if (job.operation == Operation::Public && (response.status == 401 || response.status == 422)) {
+        // Only a request without a token can be refused because the server wants a signed-in user
+        if (job.operation == Operation::Public && token.empty() && (response.status == 401 || response.status == 422)) {
             result.error = "This server only shows its public timeline to signed-in users";
         }
         return result;
@@ -182,7 +183,7 @@ ApiResult execute(Http& http, const Job& job) {
             break;
         case Operation::Public:
         case Operation::Home:
-            parseTimeline(response.body, result.statuses, result.error);
+            parseTimeline(response.body, result.statuses, result.error, result.received, result.nextCursor);
             break;
         case Operation::Post: {
             std::string id;

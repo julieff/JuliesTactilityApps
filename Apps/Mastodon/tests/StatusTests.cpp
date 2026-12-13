@@ -5,9 +5,11 @@
 int main() {
     const std::string single =
         R"({"id":"1234567890123456789","content":"<p>Hello &amp; welcome</p>","spoiler_text":"CW","visibility":"private","account":{"acct":"alice@example.com","display_name":"Alice"},"mentions":[{"acct":"bob"}],"media_attachments":[{}],"poll":null,"favourited":true,"reblogged":false,"sensitive":true})";
-    std::vector<mastodon::Status> statuses;
+    tt::std::vector<mastodon::Status> statuses;
+    size_t received = 0;
+    std::string nextCursor;
     std::string error;
-    assert(mastodon::parseTimeline("[" + single + "]", statuses, error));
+    assert(mastodon::parseTimeline("[" + single + "]", statuses, error, received, nextCursor));
     assert(statuses.size() == 1);
     assert(statuses[0].id == "1234567890123456789" && statuses[0].cursorId == statuses[0].id);
     assert(statuses[0].content == "Hello & welcome");
@@ -17,24 +19,24 @@ int main() {
 
     // A boost shows the boosted post, and pages on with the boost's own id
     assert(mastodon::parseTimeline(
-        R"([{"id":"wrapper","account":{"acct":"booster","display_name":"Booster"},"reblog":)" + single + "}]", statuses, error));
+        R"([{"id":"wrapper","account":{"acct":"booster","display_name":"Booster"},"reblog":)" + single + "}]", statuses, error, received, nextCursor));
     assert(statuses[0].boostedBy == "Booster" && statuses[0].account == "alice@example.com");
     assert(statuses[0].id == "1234567890123456789" && statuses[0].cursorId == "wrapper");
 
     // Failures leave the previous list
-    assert(!mastodon::parseTimeline("[{\"id\":\"incomplete\"}]", statuses, error));
+    assert(!mastodon::parseTimeline("[{\"id\":\"incomplete\"}]", statuses, error, received, nextCursor));
     assert(statuses[0].boostedBy == "Booster" && !error.empty());
-    assert(!mastodon::parseTimeline("[", statuses, error));
+    assert(!mastodon::parseTimeline("[", statuses, error, received, nextCursor));
     assert(!mastodon::parseTimeline("[{\"id\":\"" + std::string(257, 'a') +
-                                    "\",\"account\":{\"acct\":\"alice\"}}]", statuses, error));
+                                    "\",\"account\":{\"acct\":\"alice\"}}]", statuses, error, received, nextCursor));
     // A boost of a boost isn't valid
     assert(!mastodon::parseTimeline(
         R"([{"id":"1","account":{"acct":"a"},"reblog":{"id":"2","account":{"acct":"b"},"reblog":)" + single + "}}]",
-        statuses, error));
+        statuses, error, received, nextCursor));
     // Too many statuses
     std::string many = "[";
     for (int i = 0; i < 41; i++) many += std::string(i ? "," : "") + R"({"id":"1","account":{"acct":"a"}})";
-    assert(!mastodon::parseTimeline(many + "]", statuses, error));
+    assert(!mastodon::parseTimeline(many + "]", statuses, error, received, nextCursor));
 
     // Server-side filters: "hide" leaves the post out, "warn" hides it behind its title, "blur" is for media
     const std::string filtered = R"([
@@ -45,18 +47,34 @@ int main() {
         {"id":"5","account":{"acct":"b"},"filtered":[{"filter":{"title":"Boost","filter_action":"warn"}}],
          "reblog":{"id":"6","account":{"acct":"c"},"content":"v"}}
     ])";
-    assert(mastodon::parseTimeline(filtered, statuses, error));
+    assert(mastodon::parseTimeline(filtered, statuses, error, received, nextCursor));
     assert(statuses.size() == 4);
     assert(statuses[0].id == "1" && statuses[0].filtered && statuses[0].filterTitle == "Spoilers");
     assert(statuses[1].id == "3" && !statuses[1].filtered);
     assert(statuses[2].id == "4" && statuses[2].filtered && statuses[2].filterTitle == "New");
     assert(statuses[3].id == "6" && statuses[3].filtered && statuses[3].filterTitle == "Boost");
+    // The page has five posts, and the cursor of the next page is the last one, hidden or not
+    assert(received == 5 && nextCursor == "5");
+    // A page of hidden posts is not empty: it has older posts behind it
+    assert(mastodon::parseTimeline(R"([{"id":"9","account":{"acct":"a"},"filtered":[{"filter":{"title":"Hidden","filter_action":"hide"}}]}])",
+                                   statuses, error, received, nextCursor));
+    assert(statuses.empty() && received == 1 && nextCursor == "9");
 
     // A post that is too long is kept, but marked as truncated
     assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"content":")" + std::string(5000, 'x') + "\"}]",
-                                   statuses, error));
+                                   statuses, error, received, nextCursor));
     assert(statuses[0].truncated && statuses[0].content.size() == 4096);
-    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"poll":{"id":"p"}}])", statuses, error));
+    // A boost keeps the truncation of its wrapper's display name
+    assert(mastodon::parseTimeline(R"([{"id":"w","account":{"acct":"b","display_name":")" + std::string(300, 'n') +
+                                   R"("},"reblog":{"id":"1","account":{"acct":"a"},"content":"x"}}])",
+                                   statuses, error, received, nextCursor));
+    assert(statuses[0].id == "1" && statuses[0].truncated);
+    // Content cut inside a tag doesn't show the start of that tag
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"content":")" + std::string(4090, 'x') +
+                                   "<span class" + std::string(100, 'y') + "\"}]",
+                                   statuses, error, received, nextCursor));
+    assert(statuses[0].truncated && statuses[0].content == std::string(4090, 'x'));
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"poll":{"id":"p"}}])", statuses, error, received, nextCursor));
     assert(statuses[0].hasPoll);
 
     // Accounts

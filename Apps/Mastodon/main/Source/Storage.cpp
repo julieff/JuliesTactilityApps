@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -27,7 +28,7 @@ bool paths(std::string& path, std::string& temporary, bool create) {
     if (create) {
         for (size_t i = 1; i <= dir.size(); ++i) {
             if (i == dir.size() || dir[i] == '/') {
-                if (mkdir(dir.substr(0, i).c_str(), 0777) != 0 && errno != EEXIST) return false;
+                if (mkdir(dir.substr(0, i).c_str(), 0700) != 0 && errno != EEXIST) return false;
             }
         }
     }
@@ -80,8 +81,16 @@ bool saveCredentials(const Credentials& credentials) {
     std::string path, temporary, normalized;
     if (!serverOrigin(credentials.origin, normalized) || normalized != credentials.origin ||
         !paths(path, temporary, true)) return false;
+    // A leftover temporary file keeps its permissions when it is truncated, so it is created again with 0600
+    remove(temporary.c_str());
+    const int descriptor = open(temporary.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (descriptor < 0) return false;
+    close(descriptor);
     FILE* file = fopen(temporary.c_str(), "wb");
-    if (file == nullptr) return false;
+    if (file == nullptr) {
+        remove(temporary.c_str());
+        return false;
+    }
     bool ok = fwrite(MAGIC, 1, sizeof(MAGIC) - 1, file) == sizeof(MAGIC) - 1 &&
               writeField(file, credentials.origin) && writeField(file, credentials.clientId) &&
               writeField(file, credentials.clientSecret) && writeField(file, credentials.token);

@@ -12,7 +12,8 @@
 extern "C" {
 
 int main(int argc, char* argv[]) {
-    auto app = std::make_unique<mastodon::App>();
+    std::unique_ptr<mastodon::App, mastodon::AppDeleter> app(tt::newObject<mastodon::App>());
+    if (app == nullptr) return 1;
     app->appInstanceId = app_scheduler_current_app_id();
 
     TaskEventGroup eventGroup {};

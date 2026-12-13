@@ -6,11 +6,12 @@
 
 #include <app/instance.h>
 #include <lvgl.h>
+#include <tactility/Memory.hpp>
 #include <tactility/concurrent/task_event_group.h>
+#include <tactility/std/deque.hpp>
+#include <tactility/std/vector.hpp>
 
-#include <deque>
 #include <string>
-#include <vector>
 
 namespace mastodon {
 
@@ -25,6 +26,8 @@ enum class ActionType {
 struct Action {
     ActionType type;
     int32_t value = 0;
+    /** Open: the timeline entry chosen, so that it is found again when the list changed meanwhile */
+    std::string id;
 };
 
 /** What to do when the worker returns a verified account */
@@ -40,14 +43,14 @@ struct App {
     AppInstanceId appInstanceId = 0;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t actionBit = 0;
-    std::vector<Action> actions;
+    tt::std::vector<Action> actions;
 
     Worker worker;
     /** Receives the browser's redirect after authorization. Belongs to the app task. */
     CallbackServer callback;
     uint32_t callbackBit = 0;
     /** Requests that wait for the worker */
-    std::deque<Job> queue;
+    tt::std::deque<Job> queue;
     /** The operation of the running request, for the "Loading" text */
     bool busy = false;
     Operation busyOperation = Operation::Public;
@@ -70,6 +73,10 @@ struct App {
     VerifyPurpose verifyPurpose = VerifyPurpose::None;
     /** The token could not be saved, so the sign-in only lasts until the app closes */
     bool unsaved = false;
+    /** Sign-out was confirmed and its revocation is pending: nothing else is sent with the token */
+    bool signingOut = false;
+    /** Whether the saved sign-in was removed from the device when sign-out was confirmed */
+    bool storageRemoved = false;
 
     // Sign-in in progress
     std::string serverInput;
@@ -87,8 +94,10 @@ struct App {
 
     // Timeline
     Feed feed = Feed::Home;
-    std::vector<Status> statuses;
+    tt::std::vector<Status> statuses;
     bool moreAvailable = false;
+    /** The max_id of the next older page, which can differ from the last visible post when filters hid it */
+    std::string olderCursor;
     bool reachedLimit = false;
     /** The row that gets the focus when the timeline is built again */
     int32_t focusedRow = 0;
@@ -119,8 +128,13 @@ struct App {
     lv_obj_t* counter = nullptr;
 };
 
+/** Owns an App allocated with tt::newObject() */
+struct AppDeleter {
+    void operator()(App* app) const { tt::deleteObject(app); }
+};
+
 /** Requires the LVGL lock */
-void pushAction(App* app, ActionType type, int32_t value = 0);
+void pushAction(App* app, ActionType type, int32_t value = 0, std::string id = {});
 /** Builds the current view. Requires the LVGL lock. */
 void render(App* app);
 /** Updates the notice without building the view again. Requires the LVGL lock. */

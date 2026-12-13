@@ -2,6 +2,7 @@
 
 #include "Api.h"
 
+#include <tactility/Memory.hpp>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/concurrent/thread.h>
 
@@ -9,6 +10,11 @@
 #include <memory>
 
 namespace mastodon {
+
+/** Releases an Http allocated with tt::newObject() */
+struct HttpDeleter {
+    void operator()(Http* http) const { tt::deleteObject(http); }
+};
 
 /**
  * Runs one request at a time on a task of its own, and signals the event bit when it is done.
@@ -33,7 +39,7 @@ private:
     TaskEventGroup* eventGroup = nullptr;
     uint32_t eventBit = 0;
     Thread* thread = nullptr;
-    std::unique_ptr<Http> http;
+    std::unique_ptr<Http, HttpDeleter> http;
     Job job;
     ApiResult result;
     std::atomic<bool> done { false };
