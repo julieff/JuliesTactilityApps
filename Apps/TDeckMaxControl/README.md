@@ -23,7 +23,7 @@ Open **T-Deck Max Control** and choose a tab. Backlight changes apply immediatel
 
 ## Limitations
 
-- Building requires a Tactility SDK generated from firmware that exports `radio_get_antenna()` and `radio_set_antenna()`, such as the `antena-switching` branch. The installed `0.8.0-dev` SDK may not include these APIs despite having the same version.
+- Building requires a Tactility SDK generated from firmware that exports `radio_get_antenna()` and `radio_set_antenna()`, such as the `antena-switching` branch. The `0.9.0-dev` SDK headers declare them; check that the firmware exports them.
 - Antenna selection requires matching firmware with the radio antenna API and a configured antenna switch. The selection returns to the device-tree default after reboot.
 - The package ID is `tactility.tdeckmaxcontrol`; existing backlight settings are loaded from the previous package ID when needed.
 - The inactivity service starts when the app is opened and a timeout is enabled; it does not restart itself after reboot.
