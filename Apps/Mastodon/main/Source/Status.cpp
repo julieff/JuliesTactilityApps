@@ -10,6 +10,8 @@ namespace {
 
 constexpr size_t MAX_STATUSES = 40;
 constexpr size_t MAX_MENTIONS = 32;
+constexpr size_t MAX_POLL_OPTIONS = 8;
+constexpr size_t MAX_SEARCH_RESULTS = 10;
 
 bool readText(JsonReader* reader, std::string& out, bool& truncated, size_t limit = 4096) {
     std::vector<char> buffer(limit + 1);
@@ -31,12 +33,76 @@ bool readExactText(JsonReader* reader, std::string& out, size_t limit) {
     return readText(reader, out, truncated, limit) && !truncated;
 }
 
+/** A flag that a server may send as null, as it does for the relationship of a signed-out viewer */
+bool readFlag(JsonReader* reader, bool& out) {
+    if (json_reader_peek(reader) == JSON_TYPE_NULL) return json_reader_read_null(reader);
+    return json_reader_read_bool(reader, &out);
+}
+
+bool readPoll(JsonReader* reader, Poll& poll, bool& truncated) {
+    if (!json_reader_enter_object(reader)) return false;
+    Poll parsed;
+    const char* key;
+    size_t size;
+    while (json_reader_next_key(reader, &key, &size)) {
+        if (json_key_equals(key, size, "id")) {
+            if (!readExactText(reader, parsed.id, 256)) return false;
+        } else if (json_key_equals(key, size, "expired")) {
+            if (!json_reader_read_bool(reader, &parsed.expired)) return false;
+        } else if (json_key_equals(key, size, "multiple")) {
+            if (!json_reader_read_bool(reader, &parsed.multiple)) return false;
+        } else if (json_key_equals(key, size, "voted")) {
+            if (!readFlag(reader, parsed.voted)) return false;
+        } else if (json_key_equals(key, size, "votes_count")) {
+            if (!json_reader_read_uint32(reader, &parsed.votes)) return false;
+        } else if (json_key_equals(key, size, "options")) {
+            if (json_reader_peek(reader) == JSON_TYPE_NULL) {
+                if (!json_reader_read_null(reader)) return false;
+                continue;
+            }
+            if (!json_reader_enter_array(reader)) return false;
+            while (json_reader_next_item(reader)) {
+                if (!json_reader_enter_object(reader)) return false;
+                PollOption option;
+                while (json_reader_next_key(reader, &key, &size)) {
+                    if (json_key_equals(key, size, "title")) {
+                        if (!readText(reader, option.title, truncated, 256)) return false;
+                    } else if (json_key_equals(key, size, "votes_count")) {
+                        if (!json_reader_read_uint32(reader, &option.votes)) return false;
+                    }
+                }
+                if (json_reader_get_error(reader) != JSON_ERROR_NONE) return false;
+                if (parsed.options.size() < MAX_POLL_OPTIONS) parsed.options.push_back(std::move(option));
+                else truncated = true;
+            }
+            if (json_reader_get_error(reader) != JSON_ERROR_NONE) return false;
+        } else if (json_key_equals(key, size, "own_votes")) {
+            if (json_reader_peek(reader) == JSON_TYPE_NULL) {
+                if (!json_reader_read_null(reader)) return false;
+                continue;
+            }
+            if (!json_reader_enter_array(reader)) return false;
+            while (json_reader_next_item(reader)) {
+                uint32_t index = 0;
+                if (!json_reader_read_uint32(reader, &index)) return false;
+                if (parsed.ownVotes.size() < MAX_POLL_OPTIONS) parsed.ownVotes.push_back(index);
+            }
+            if (json_reader_get_error(reader) != JSON_ERROR_NONE) return false;
+        }
+    }
+    if (json_reader_get_error(reader) != JSON_ERROR_NONE || parsed.id.empty()) return false;
+    poll = std::move(parsed);
+    return true;
+}
+
 bool readAccount(JsonReader* reader, Status& status) {
     if (!json_reader_enter_object(reader)) return false;
     const char* key;
     size_t size;
     while (json_reader_next_key(reader, &key, &size)) {
-        if (json_key_equals(key, size, "acct")) {
+        if (json_key_equals(key, size, "id")) {
+            if (!readExactText(reader, status.accountId, 256)) return false;
+        } else if (json_key_equals(key, size, "acct")) {
             if (!readExactText(reader, status.account, 256)) return false;
         } else if (json_key_equals(key, size, "display_name")) {
             if (!readText(reader, status.displayName, status.truncated, 256)) return false;
@@ -145,7 +211,14 @@ bool readStatus(JsonReader* reader, Status& status, bool& hide, bool nested) {
         } else if (json_key_equals(key, size, "media_attachments")) {
             if (!readPresence(reader, status.hasMedia)) return false;
         } else if (json_key_equals(key, size, "poll")) {
-            if (json_reader_peek(reader) != JSON_TYPE_NULL) status.hasPoll = true;
+            if (json_reader_peek(reader) == JSON_TYPE_NULL) {
+                if (!json_reader_read_null(reader)) return false;
+            } else {
+                if (!readPoll(reader, status.poll, status.truncated)) return false;
+                status.hasPoll = true;
+            }
+        } else if (json_key_equals(key, size, "pinned")) {
+            if (!json_reader_read_bool(reader, &status.pinned)) return false;
         } else if (json_key_equals(key, size, "reblog") && json_reader_peek(reader) != JSON_TYPE_NULL) {
             if (nested || !readStatus(reader, reblog, hide, true)) return false;
             hasReblog = true;
@@ -162,6 +235,65 @@ bool readStatus(JsonReader* reader, Status& status, bool& hide, bool nested) {
         reblog.cursorId = status.id;
         status = std::move(reblog);
     }
+    return true;
+}
+
+bool readProfile(JsonReader* reader, Profile& profile) {
+    if (!json_reader_enter_object(reader)) return false;
+    Profile parsed;
+    const char* key;
+    size_t size;
+    bool truncated = false;
+    while (json_reader_next_key(reader, &key, &size)) {
+        if (json_key_equals(key, size, "id")) {
+            if (!readExactText(reader, parsed.id, 256)) return false;
+        } else if (json_key_equals(key, size, "acct")) {
+            if (!readExactText(reader, parsed.acct, 256)) return false;
+        } else if (json_key_equals(key, size, "display_name")) {
+            if (!readText(reader, parsed.displayName, truncated, 256)) return false;
+        } else if (json_key_equals(key, size, "note")) {
+            std::string html;
+            bool cut = false;
+            if (!readText(reader, html, cut, 4096)) return false;
+            if (cut) dropOpenTag(html);
+            parsed.note = htmlToText(html);
+        } else if (json_key_equals(key, size, "followers_count")) {
+            if (!json_reader_read_uint32(reader, &parsed.followers)) return false;
+        } else if (json_key_equals(key, size, "following_count")) {
+            if (!json_reader_read_uint32(reader, &parsed.following)) return false;
+        } else if (json_key_equals(key, size, "statuses_count")) {
+            if (!json_reader_read_uint32(reader, &parsed.statuses)) return false;
+        } else if (json_key_equals(key, size, "locked")) {
+            if (!json_reader_read_bool(reader, &parsed.locked)) return false;
+        }
+    }
+    if (json_reader_get_error(reader) != JSON_ERROR_NONE || parsed.id.empty() || parsed.acct.empty()) return false;
+    profile = std::move(parsed);
+    return true;
+}
+
+bool readRelationship(JsonReader* reader, Relationship& relationship) {
+    if (!json_reader_enter_object(reader)) return false;
+    Relationship parsed;
+    const char* key;
+    size_t size;
+    while (json_reader_next_key(reader, &key, &size)) {
+        if (json_key_equals(key, size, "following")) {
+            if (!readFlag(reader, parsed.following)) return false;
+        } else if (json_key_equals(key, size, "requested")) {
+            if (!readFlag(reader, parsed.requested)) return false;
+        } else if (json_key_equals(key, size, "followed_by")) {
+            if (!readFlag(reader, parsed.followedBy)) return false;
+        } else if (json_key_equals(key, size, "muting")) {
+            if (!readFlag(reader, parsed.muting)) return false;
+        } else if (json_key_equals(key, size, "blocking")) {
+            if (!readFlag(reader, parsed.blocking)) return false;
+        } else if (json_key_equals(key, size, "blocked_by")) {
+            if (!readFlag(reader, parsed.blockedBy)) return false;
+        }
+    }
+    if (json_reader_get_error(reader) != JSON_ERROR_NONE) return false;
+    relationship = parsed;
     return true;
 }
 
@@ -212,7 +344,9 @@ bool parseAccount(const std::string& json, Account& out) {
     const char* key;
     size_t size;
     while (json_reader_next_key(&reader, &key, &size)) {
-        if (json_key_equals(key, size, "acct")) {
+        if (json_key_equals(key, size, "id")) {
+            if (!readExactText(&reader, account.id, 256)) return false;
+        } else if (json_key_equals(key, size, "acct")) {
             if (!readExactText(&reader, account.acct, 256)) return false;
         } else if (json_key_equals(key, size, "source") && json_reader_peek(&reader) == JSON_TYPE_OBJECT) {
             if (!json_reader_enter_object(&reader)) return false;
@@ -224,6 +358,108 @@ bool parseAccount(const std::string& json, Account& out) {
     }
     if (!json_reader_finish(&reader) || account.acct.empty()) return false;
     out = std::move(account);
+    return true;
+}
+
+bool parseStatus(const std::string& json, Status& out) {
+    JsonReader reader;
+    json_reader_init_memory(&reader, json.data(), json.size());
+    Status status;
+    bool hide = false;
+    if (!readStatus(&reader, status, hide, false) || !json_reader_finish(&reader)) return false;
+    out = std::move(status);
+    return true;
+}
+
+bool parsePoll(const std::string& json, Poll& out) {
+    JsonReader reader;
+    json_reader_init_memory(&reader, json.data(), json.size());
+    Poll poll;
+    bool truncated = false;
+    if (!readPoll(&reader, poll, truncated) || !json_reader_finish(&reader)) return false;
+    out = std::move(poll);
+    return true;
+}
+
+bool parseProfile(const std::string& json, Profile& out) {
+    JsonReader reader;
+    json_reader_init_memory(&reader, json.data(), json.size());
+    Profile profile;
+    if (!readProfile(&reader, profile) || !json_reader_finish(&reader)) return false;
+    out = std::move(profile);
+    return true;
+}
+
+bool parseRelationship(const std::string& json, Relationship& out) {
+    JsonReader reader;
+    json_reader_init_memory(&reader, json.data(), json.size());
+    Relationship relationship;
+    if (!readRelationship(&reader, relationship) || !json_reader_finish(&reader)) return false;
+    out = relationship;
+    return true;
+}
+
+bool parseRelationships(const std::string& json, tt::std::vector<Relationship>& out) {
+    JsonReader reader;
+    json_reader_init_memory(&reader, json.data(), json.size());
+    if (!json_reader_enter_array(&reader)) return false;
+    tt::std::vector<Relationship> parsed;
+    while (json_reader_next_item(&reader)) {
+        Relationship relationship;
+        if (!readRelationship(&reader, relationship)) return false;
+        parsed.push_back(relationship);
+    }
+    if (!json_reader_finish(&reader)) return false;
+    out = std::move(parsed);
+    return true;
+}
+
+bool parseSearch(const std::string& json, SearchResult& out, std::string& error) {
+    JsonReader reader;
+    json_reader_init_memory(&reader, json.data(), json.size());
+    SearchResult parsed;
+    if (!json_reader_enter_object(&reader)) {
+        error = "Invalid search results";
+        return false;
+    }
+    const char* key;
+    size_t size;
+    while (json_reader_next_key(&reader, &key, &size)) {
+        if (json_key_equals(key, size, "accounts")) {
+            if (!json_reader_enter_array(&reader)) {
+                error = "Invalid search results";
+                return false;
+            }
+            while (json_reader_next_item(&reader)) {
+                Profile profile;
+                if (!readProfile(&reader, profile)) {
+                    error = "Invalid search results";
+                    return false;
+                }
+                if (parsed.accounts.size() < MAX_SEARCH_RESULTS) parsed.accounts.push_back(std::move(profile));
+            }
+        } else if (json_key_equals(key, size, "statuses")) {
+            if (!json_reader_enter_array(&reader)) {
+                error = "Invalid search results";
+                return false;
+            }
+            while (json_reader_next_item(&reader)) {
+                Status status;
+                bool hide = false;
+                if (!readStatus(&reader, status, hide, false)) {
+                    error = "Invalid search results";
+                    return false;
+                }
+                if (!hide && parsed.statuses.size() < MAX_SEARCH_RESULTS) parsed.statuses.push_back(std::move(status));
+            }
+        }
+    }
+    if (!json_reader_finish(&reader)) {
+        error = "Invalid search results";
+        return false;
+    }
+    out = std::move(parsed);
+    error.clear();
     return true;
 }
 

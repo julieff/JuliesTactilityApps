@@ -34,6 +34,134 @@ void clearNotice(App* app) {
     app->noticeError = false;
 }
 
+constexpr size_t MAX_HISTORY = 16;
+
+/** Shows another view, and remembers the one that was left */
+void navigate(App* app, View view) {
+    if (app->history.size() >= MAX_HISTORY) app->history.erase(app->history.begin());
+    app->history.push_back(app->view);
+    app->view = view;
+}
+
+/** Goes back to the view that was left last, or to the timeline */
+void returnView(App* app) {
+    if (app->history.empty()) {
+        app->view = View::Timeline;
+        return;
+    }
+    app->view = app->history.back();
+    app->history.pop_back();
+}
+
+/** Forgets the open profile, before another one is loaded */
+void resetProfile(App* app) {
+    app->profile = {};
+    app->profileLoaded = false;
+    app->relationship = {};
+    app->pinnedStatuses.clear();
+    app->profileStatuses.clear();
+    app->profileMoreAvailable = false;
+    app->profileOlderCursor.clear();
+}
+
+/** Forgets what was opened of the account: after a sign-in, a sign-out or a change of server */
+void forgetAccountViews(App* app) {
+    app->history.clear();
+    app->opened = Status();
+    app->revealed = false;
+    app->voteSelection = 0;
+    app->searchInput.clear();
+    app->search = SearchResult();
+    app->searched = false;
+    app->profileId.clear();
+    resetProfile(app);
+}
+
+/** Changes every copy of the posts that match, in the lists and in the detail view */
+template <typename Match, typename Change>
+void changeWhere(App* app, Match match, Change change) {
+    tt::std::vector<Status>* lists[] = { &app->statuses, &app->pinnedStatuses, &app->profileStatuses,
+                                         &app->search.statuses };
+    for (auto* list : lists) {
+        for (auto& status : *list) {
+            if (match(status)) change(status);
+        }
+    }
+    if (match(app->opened)) change(app->opened);
+}
+
+Job accountJob(const App* app, Operation operation, bool pinnedOnly = false, const std::string& cursor = {}) {
+    Job job;
+    job.operation = operation;
+    job.credentials = app->credentials;
+    job.accountId = app->profileId;
+    job.pinnedOnly = pinnedOnly;
+    job.cursor = cursor;
+    return job;
+}
+
+/** Whether a page of the profile's posts is loading or waits */
+bool profilePostsPending(const App* app) {
+    if (app->busy && app->busyOperation == Operation::ProfileStatuses) return true;
+    return std::any_of(app->queue.begin(), app->queue.end(),
+                       [](const Job& job) { return job.operation == Operation::ProfileStatuses; });
+}
+
+/** Opens the profile of an account: its details, relationship, pinned posts and the newest posts */
+void openProfile(App* app, const std::string& id) {
+    navigate(app, View::Profile);
+    resetProfile(app);
+    app->profileId = id;
+    app->queue.erase(std::remove_if(app->queue.begin(), app->queue.end(),
+                                    [](const Job& job) {
+                                        return job.operation == Operation::Profile ||
+                                               job.operation == Operation::ProfileStatuses ||
+                                               job.operation == Operation::Relationship;
+                                    }),
+                     app->queue.end());
+    app->queue.push_back(accountJob(app, Operation::Profile));
+    app->queue.push_back(accountJob(app, Operation::ProfileStatuses, true));
+    app->queue.push_back(accountJob(app, Operation::ProfileStatuses));
+    if (id != app->account.id) app->queue.push_back(accountJob(app, Operation::Relationship));
+    clearNotice(app);
+}
+
+void applyProfilePosts(App* app, ApiResult& result) {
+    if (app->runningCursor.empty()) {
+        app->profileStatuses = std::move(result.statuses);
+    } else {
+        for (auto& status : result.statuses) {
+            const bool known = std::any_of(app->profileStatuses.begin(), app->profileStatuses.end(),
+                                           [&](const Status& other) { return other.cursorId == status.cursorId; });
+            if (!known) app->profileStatuses.push_back(std::move(status));
+        }
+    }
+    app->profileMoreAvailable = result.received > 0;
+    app->profileOlderCursor = app->profileMoreAvailable ? result.nextCursor : std::string();
+    if (app->profileStatuses.size() >= MAX_TIMELINE) {
+        app->profileStatuses.resize(MAX_TIMELINE);
+        app->profileMoreAvailable = false;
+    }
+}
+
+/** Queues a change of the open profile's relationship. Nothing is sent for the own account. */
+void queueAccountAction(App* app, Operation operation) {
+    if (!signedIn(app) || app->profileId.empty() || app->profileId == app->account.id) return;
+    app->queue.push_back(accountJob(app, operation));
+    clearNotice(app);
+}
+
+/** Queues pinning or unpinning the open post, which must be an own post */
+void queueStatusAction(App* app, Operation operation) {
+    if (!signedIn(app) || app->opened.id.empty() || app->opened.accountId != app->account.id) return;
+    Job job;
+    job.operation = operation;
+    job.credentials = app->credentials;
+    job.statusId = app->opened.id;
+    app->queue.push_back(std::move(job));
+    clearNotice(app);
+}
+
 /** "Mastodon.Social/" and "https://mastodon.social" both become "https://mastodon.social" */
 bool normalizeServer(const std::string& input, std::string& origin) {
     std::string text = input;
@@ -86,6 +214,18 @@ bool usesToken(ActionType type) {
         case ActionType::Favourite:
         case ActionType::Boost:
         case ActionType::Send:
+        case ActionType::RunSearch:
+        case ActionType::OpenProfile:
+        case ActionType::ShowOwnProfile:
+        case ActionType::Follow:
+        case ActionType::Unfollow:
+        case ActionType::Mute:
+        case ActionType::Unmute:
+        case ActionType::Block:
+        case ActionType::Unblock:
+        case ActionType::SubmitVote:
+        case ActionType::Pin:
+        case ActionType::Unpin:
             return true;
         default:
             return false;
@@ -168,6 +308,18 @@ void onSignOutResult(int32_t button, void* userData) {
     lvgl_unlock();
 }
 
+void onBlockResult(int32_t button, void* userData) {
+    auto* app = static_cast<App*>(userData);
+    lvgl_lock();
+    app->dialogOpen = false;
+    if (button == 1) {
+        pushAction(app, ActionType::Block);
+    } else if (app->renderPending) {
+        render(app);
+    }
+    lvgl_unlock();
+}
+
 /** @return whether to start the callback server and register */
 bool startSignIn(App* app) {
     std::string origin;
@@ -196,6 +348,7 @@ void browsePublic(App* app) {
     app->credentials = {};
     app->credentials.origin = origin;
     app->account = {};
+    forgetAccountViews(app);
     app->feed = Feed::Public;
     app->statuses.clear();
     app->moreAvailable = false;
@@ -255,8 +408,8 @@ void startPost(App* app) {
 }
 
 void startReply(App* app) {
-    if (app->selected >= app->statuses.size()) return;
-    const auto& status = app->statuses[app->selected];
+    if (app->opened.id.empty()) return;
+    const Status status = app->opened;
     if (app->replyToId != status.id) {
         clearDraft(app);
         app->replyToId = status.id;
@@ -271,8 +424,8 @@ void startReply(App* app) {
 }
 
 void startInteraction(App* app, Operation operation) {
-    if (app->selected >= app->statuses.size() || !signedIn(app)) return;
-    const auto& status = app->statuses[app->selected];
+    if (app->opened.id.empty() || !signedIn(app)) return;
+    const Status status = app->opened;
     Job job;
     job.operation = operation;
     job.credentials = app->credentials;
@@ -313,12 +466,14 @@ Effects goBack(App* app) {
             app->view = View::SignIn;
             return effects;
         case View::Detail:
-            app->view = View::Timeline;
+        case View::Search:
+        case View::Profile:
+        case View::Settings:
+            returnView(app);
             return effects;
         case View::Compose:
             // The draft stays for later
-            app->view = app->composeReturn == View::Detail && app->selected < app->statuses.size() ? View::Detail
-                                                                                                    : View::Timeline;
+            app->view = app->composeReturn == View::Detail && !app->opened.id.empty() ? View::Detail : View::Timeline;
             return effects;
     }
     return effects;
@@ -363,7 +518,11 @@ Effects apply(App* app, const Action& action, bool& changed) {
             changed = false;
             break;
         case ActionType::LoadMore:
-            if (!timelinePending(app) && app->moreAvailable && !app->reachedLimit && !app->olderCursor.empty()) {
+            if (app->view == View::Profile) {
+                if (!profilePostsPending(app) && app->profileMoreAvailable && !app->profileOlderCursor.empty()) {
+                    app->queue.push_back(accountJob(app, Operation::ProfileStatuses, false, app->profileOlderCursor));
+                }
+            } else if (!timelinePending(app) && app->moreAvailable && !app->reachedLimit && !app->olderCursor.empty()) {
                 app->queue.push_back(timelineJob(app, app->olderCursor));
             }
             changed = false;
@@ -383,18 +542,17 @@ Effects apply(App* app, const Action& action, bool& changed) {
         }
         case ActionType::Open: {
             // The post is found by its id: the list may have changed since the row was tapped
-            size_t index = app->statuses.size();
-            for (size_t i = 0; i < app->statuses.size(); ++i) {
-                if (app->statuses[i].cursorId == action.id) {
-                    index = i;
-                    break;
-                }
-            }
-            if (index == app->statuses.size()) break;
-            app->selected = index;
-            app->focusedRow = static_cast<int32_t>(index);
+            const auto list = static_cast<StatusList>(action.value);
+            const tt::std::vector<Status>& statuses = statusList(app, list);
+            const auto found = std::find_if(statuses.begin(), statuses.end(),
+                                            [&](const Status& status) { return status.cursorId == action.id; });
+            if (found == statuses.end()) break;
+            if (list == StatusList::Timeline) app->focusedRow = static_cast<int32_t>(found - statuses.begin());
+            app->opened = *found;
+            app->voteSelection = 0;
+            app->voteFocus = -1;
             app->revealed = false;
-            app->view = View::Detail;
+            navigate(app, View::Detail);
             clearNotice(app);
             break;
         }
@@ -423,6 +581,115 @@ Effects apply(App* app, const Action& action, bool& changed) {
         case ActionType::Send:
             startPost(app);
             changed = false;
+            break;
+        case ActionType::ShowSettings:
+            if (!signedIn(app)) break;
+            navigate(app, View::Settings);
+            clearNotice(app);
+            break;
+        case ActionType::ShowSearch:
+            if (!signedIn(app)) break;
+            navigate(app, View::Search);
+            clearNotice(app);
+            break;
+        case ActionType::RunSearch: {
+            changed = false;
+            if (!signedIn(app)) break;
+            const bool queued = std::any_of(app->queue.begin(), app->queue.end(),
+                                            [](const Job& job) { return job.operation == Operation::Search; });
+            if (queued || (app->busy && app->busyOperation == Operation::Search)) break;
+            app->search = SearchResult();
+            app->searched = false;
+            Job job;
+            job.operation = Operation::Search;
+            job.credentials = app->credentials;
+            job.query = app->searchInput;
+            app->queue.push_back(std::move(job));
+            clearNotice(app);
+            break;
+        }
+        case ActionType::OpenProfile:
+            if (!signedIn(app) || action.id.empty()) break;
+            openProfile(app, action.id);
+            break;
+        case ActionType::ShowOwnProfile:
+            if (!signedIn(app) || app->account.id.empty()) break;
+            openProfile(app, app->account.id);
+            break;
+        case ActionType::Follow:
+            changed = false;
+            queueAccountAction(app, Operation::Follow);
+            break;
+        case ActionType::Unfollow:
+            changed = false;
+            queueAccountAction(app, Operation::Unfollow);
+            break;
+        case ActionType::Mute:
+            changed = false;
+            queueAccountAction(app, Operation::Mute);
+            break;
+        case ActionType::Unmute:
+            changed = false;
+            queueAccountAction(app, Operation::Unmute);
+            break;
+        case ActionType::Unblock:
+            changed = false;
+            queueAccountAction(app, Operation::Unblock);
+            break;
+        case ActionType::AskBlock: {
+            changed = false;
+            if (app->dialogOpen || !signedIn(app) || !app->profileLoaded || app->profileId == app->account.id) break;
+            const std::string message = "Block @" + app->profile.acct + "? They can't see your posts and you won't see "
+                                        "theirs. Follows between you are removed.";
+            const char* const buttons[] = { "Cancel", "Block" };
+            app->dialogOpen = window_manager_alert_dialog(app->appInstanceId, "Block", message.c_str(), buttons, 2,
+                                                          onBlockResult, app) == ERROR_NONE;
+            break;
+        }
+        case ActionType::Block:
+            changed = false;
+            queueAccountAction(app, Operation::Block);
+            break;
+        case ActionType::Vote: {
+            const Poll& poll = app->opened.poll;
+            if (!app->opened.hasPoll || poll.voted || poll.expired || static_cast<size_t>(action.value) >= poll.options.size()) {
+                changed = false;
+                break;
+            }
+            const uint32_t bit = 1u << action.value;
+            if (poll.multiple) {
+                app->voteSelection ^= bit;
+            } else {
+                app->voteSelection = app->voteSelection == bit ? 0 : bit;
+            }
+            app->voteFocus = action.value;
+            break;
+        }
+        case ActionType::SubmitVote: {
+            changed = false;
+            const Poll& poll = app->opened.poll;
+            if (!app->opened.hasPoll || poll.voted || poll.expired || app->voteSelection == 0 || !signedIn(app)) break;
+            const bool queued = std::any_of(app->queue.begin(), app->queue.end(),
+                                            [](const Job& job) { return job.operation == Operation::Vote; });
+            if (queued || (app->busy && app->busyOperation == Operation::Vote)) break;
+            Job job;
+            job.operation = Operation::Vote;
+            job.credentials = app->credentials;
+            job.statusId = poll.id;
+            for (size_t i = 0; i < poll.options.size() && i < 32; i++) {
+                if (app->voteSelection & (1u << i)) job.choices.push_back(static_cast<uint32_t>(i));
+            }
+            app->queue.push_back(std::move(job));
+            clearNotice(app);
+            break;
+        }
+        case ActionType::Pin:
+            changed = false;
+            queueStatusAction(app, Operation::Pin);
+            break;
+        case ActionType::Unpin:
+            changed = false;
+            queueStatusAction(app, Operation::Unpin);
             break;
         case ActionType::AskSignOut: {
             changed = false;
@@ -462,6 +729,7 @@ Effects apply(App* app, const Action& action, bool& changed) {
 void finishSignOut(App* app, const ApiResult& result, bool removed) {
     app->credentials = {};
     app->account = {};
+    forgetAccountViews(app);
     app->unsaved = false;
     app->signingOut = false;
     app->statuses.clear();
@@ -496,11 +764,6 @@ void applyTimeline(App* app, ApiResult& result, bool& changed) {
         app->statuses = std::move(result.statuses);
         app->focusedRow = 0;
         app->reachedLimit = false;
-        // Indexes of the previous list don't apply anymore
-        if (app->view == View::Detail) {
-            app->view = View::Timeline;
-            changed = true;
-        }
     } else {
         for (auto& status : result.statuses) {
             const bool known = std::any_of(app->statuses.begin(), app->statuses.end(),
@@ -678,6 +941,7 @@ void handleResult(App* app) {
                 app->unsaved = !saved;
                 forgetSignIn(app);
                 clearDraft(app);
+                forgetAccountViews(app);
                 app->feed = Feed::Home;
                 app->statuses.clear();
                 app->moreAvailable = false;
@@ -714,7 +978,7 @@ void handleResult(App* app) {
                     const bool composing = app->view == View::Compose;
                     clearDraft(app);
                     if (composing) {
-                        app->view = app->composeReturn == View::Detail && app->selected < app->statuses.size()
+                        app->view = app->composeReturn == View::Detail && !app->opened.id.empty()
                                         ? View::Detail : View::Timeline;
                         changed = true;
                     }
@@ -732,13 +996,94 @@ void handleResult(App* app) {
                 setNotice(app, result.error, true);
                 break;
             }
-            for (auto& status : app->statuses) {
-                if (status.id != app->runningStatusId) continue;
-                if (result.operation == Operation::Favourite) status.favourited = !app->runningUndo;
-                else status.reblogged = !app->runningUndo;
+            {
+                const bool favourite = result.operation == Operation::Favourite;
+                const bool value = !app->runningUndo;
+                changeWhere(app, [&](const Status& status) { return status.id == app->runningStatusId; },
+                            [&](Status& status) {
+                                if (favourite) status.favourited = value;
+                                else status.reblogged = value;
+                            });
             }
-            changed = app->view == View::Detail || app->view == View::Timeline;
+            changed = true;
             break;
+        case Operation::Search:
+            if (!result.error.empty()) {
+                setNotice(app, result.error, true);
+                break;
+            }
+            app->search = std::move(result.search);
+            app->searched = true;
+            changed = app->view == View::Search;
+            break;
+        case Operation::Profile:
+            if (result.accountId != app->profileId) break;
+            if (!result.error.empty()) {
+                setNotice(app, result.error, true);
+                break;
+            }
+            app->profile = result.profile;
+            app->profileLoaded = true;
+            changed = app->view == View::Profile;
+            break;
+        case Operation::ProfileStatuses:
+            if (result.accountId != app->profileId) break;
+            if (!result.error.empty()) {
+                setNotice(app, result.error, true);
+                break;
+            }
+            if (result.pinnedOnly) app->pinnedStatuses = std::move(result.statuses);
+            else applyProfilePosts(app, result);
+            changed = app->view == View::Profile;
+            break;
+        case Operation::Relationship:
+            if (result.accountId != app->profileId) break;
+            if (!result.error.empty()) {
+                setNotice(app, result.error, true);
+                break;
+            }
+            app->relationship = result.relationships[0];
+            changed = app->view == View::Profile;
+            break;
+        case Operation::Follow:
+        case Operation::Unfollow:
+        case Operation::Mute:
+        case Operation::Unmute:
+        case Operation::Block:
+        case Operation::Unblock:
+            if (result.accountId != app->profileId) break;
+            if (!result.error.empty()) {
+                setNotice(app, result.error, true);
+                break;
+            }
+            app->relationship = result.relationship;
+            changed = app->view == View::Profile;
+            break;
+        case Operation::Vote:
+            if (!result.error.empty()) {
+                setNotice(app, result.error, true);
+                break;
+            }
+            changeWhere(app, [&](const Status& status) { return status.poll.id == result.poll.id; },
+                        [&](Status& status) { status.poll = result.poll; });
+            app->voteSelection = 0;
+            changed = true;
+            break;
+        case Operation::Pin:
+        case Operation::Unpin: {
+            if (!result.error.empty()) {
+                setNotice(app, result.error, true);
+                break;
+            }
+            const std::string id = result.status.id;
+            const bool pinned = result.status.pinned;
+            changeWhere(app, [&](const Status& status) { return status.id == id; },
+                        [&](Status& status) { status.pinned = pinned; });
+            setNotice(app, pinned ? "Pinned to your profile" : "Unpinned", false);
+            if (app->profileId == app->account.id) app->queue.push_back(accountJob(app, Operation::ProfileStatuses, true));
+            changed = true;
+            break;
+        }
         case Operation::Revoke:
             finishSignOut(app, result, app->storageRemoved);
             changed = true;
