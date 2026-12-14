@@ -20,9 +20,9 @@ struct Poll {
     /** Whether the signed-in account has voted: true when the server says so, else false */
     bool voted = false;
     uint32_t votes = 0;
-    std::vector<PollOption> options;
+    tt::std::vector<PollOption> options;
     /** The indexes of the options that the signed-in account voted for */
-    std::vector<uint32_t> ownVotes;
+    tt::std::vector<uint32_t> ownVotes;
 };
 
 struct Status {

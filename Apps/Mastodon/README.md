@@ -10,9 +10,9 @@ A text client for one Mastodon account, or for reading a server's public posts w
 - New posts and replies, with an optional content warning
 - Favourite and unfavourite, boost and unboost
 - Browse a server's public timeline without signing in, where the server allows it
-- Search for accounts and posts, and open an account's profile with its pinned and newest posts
+- Search for accounts and posts (at most ten of each are shown), and open an account's profile with its pinned and newest posts
 - Follow and unfollow, mute and unmute, block and unblock (blocking asks first)
-- Vote in polls, and pin or unpin your own posts
+- Vote in polls, and pin or unpin your own posts. Polls show at most eight options, and only those can be voted for. Voting needs a sign-in.
 
 The app shows text only. Images, video and audio aren't shown: a post that has them is marked "Media". Polls show their options and votes. It has no notifications, lists, bookmarks, direct messages or account settings. Emoji and characters that the device's font lacks aren't shown.
 

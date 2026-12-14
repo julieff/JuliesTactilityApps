@@ -17,6 +17,14 @@ namespace mastodon {
 
 enum class View { SignIn, Authorize, Timeline, Detail, Compose, Settings, Search, Profile };
 enum class Feed { Home, Public };
+/** A view that Back returns to, with the post and the account that were open in it */
+struct NavEntry {
+    View view = View::Timeline;
+    Status opened;
+    bool revealed = false;
+    std::string profileId;
+};
+
 /** The lists that show posts. The detail view opens a copy of a post, found in one of them by its id. */
 enum class StatusList { Timeline, Pinned, Profile, Search };
 
@@ -108,7 +116,7 @@ struct App {
     int32_t focusedRow = 0;
 
     // Views that were left, the newest last: back goes to the newest
-    tt::std::vector<View> history;
+    tt::std::vector<NavEntry> history;
 
     // Detail. The post is a copy, as it can come from a profile or a search.
     Status opened;

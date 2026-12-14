@@ -30,7 +30,7 @@ struct Job {
     /** ProfileStatuses: only the pinned posts */
     bool pinnedOnly = false;
     /** Vote: the indexes of the options, for the poll whose id is in statusId */
-    std::vector<uint32_t> choices;
+    tt::std::vector<uint32_t> choices;
     std::string text;
     std::string spoiler;
     /** Empty for the account's default */

@@ -425,7 +425,7 @@ void createContent(lv_obj_t* parent, const std::string& content) {
 
 /** The options of a poll: buttons to vote while it is open, else the votes. Returns the widget to focus. */
 lv_obj_t* renderPoll(App* app, lv_obj_t* page, const Poll& poll) {
-    if (!poll.voted && !poll.expired) {
+    if (signedIn(app) && !poll.voted && !poll.expired) {
         createLabel(page, poll.multiple ? "Choose one or more options:" : "Choose an option:", true);
         auto* options = createRow(page);
         lv_obj_t* focus = nullptr;
@@ -444,7 +444,9 @@ lv_obj_t* renderPoll(App* app, lv_obj_t* page, const Poll& poll) {
     }
     uint32_t total = 0;
     for (const auto& option : poll.options) total += option.votes;
-    createLabel(page, poll.expired ? "Poll closed" : "Poll results", true);
+    if (poll.expired) createLabel(page, "Poll closed", true);
+    else if (!signedIn(app)) createLabel(page, "Sign in to vote in this poll. Results so far:", true);
+    else createLabel(page, "Poll results", true);
     for (size_t i = 0; i < poll.options.size(); i++) {
         const auto& option = poll.options[i];
         const uint32_t percent = total == 0 ? 0 : option.votes * 100 / total;

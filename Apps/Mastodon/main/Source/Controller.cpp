@@ -36,21 +36,11 @@ void clearNotice(App* app) {
 
 constexpr size_t MAX_HISTORY = 16;
 
-/** Shows another view, and remembers the one that was left */
+/** Shows another view, and remembers the one that was left with the post and the account open in it */
 void navigate(App* app, View view) {
     if (app->history.size() >= MAX_HISTORY) app->history.erase(app->history.begin());
-    app->history.push_back(app->view);
+    app->history.push_back({ app->view, app->opened, app->revealed, app->profileId });
     app->view = view;
-}
-
-/** Goes back to the view that was left last, or to the timeline */
-void returnView(App* app) {
-    if (app->history.empty()) {
-        app->view = View::Timeline;
-        return;
-    }
-    app->view = app->history.back();
-    app->history.pop_back();
 }
 
 /** Forgets the open profile, before another one is loaded */
@@ -107,9 +97,8 @@ bool profilePostsPending(const App* app) {
                        [](const Job& job) { return job.operation == Operation::ProfileStatuses; });
 }
 
-/** Opens the profile of an account: its details, relationship, pinned posts and the newest posts */
-void openProfile(App* app, const std::string& id) {
-    navigate(app, View::Profile);
+/** Loads the profile of an account: its details, relationship, pinned posts and the newest posts */
+void loadProfile(App* app, const std::string& id) {
     resetProfile(app);
     app->profileId = id;
     app->queue.erase(std::remove_if(app->queue.begin(), app->queue.end(),
@@ -123,7 +112,33 @@ void openProfile(App* app, const std::string& id) {
     app->queue.push_back(accountJob(app, Operation::ProfileStatuses, true));
     app->queue.push_back(accountJob(app, Operation::ProfileStatuses));
     if (id != app->account.id) app->queue.push_back(accountJob(app, Operation::Relationship));
+}
+
+void openProfile(App* app, const std::string& id) {
+    navigate(app, View::Profile);
+    loadProfile(app, id);
     clearNotice(app);
+}
+
+/** Goes back to the view that was left last, with its post and account, which are loaded again if needed */
+void returnView(App* app) {
+    if (app->history.empty()) {
+        app->view = View::Timeline;
+        return;
+    }
+    const NavEntry entry = app->history.back();
+    app->history.pop_back();
+    app->view = entry.view;
+    app->opened = entry.opened;
+    app->revealed = entry.revealed;
+    app->voteSelection = 0;
+    app->voteFocus = -1;
+    if (entry.profileId.empty()) {
+        app->profileId.clear();
+        resetProfile(app);
+    } else if (entry.profileId != app->profileId) {
+        loadProfile(app, entry.profileId);
+    }
 }
 
 void applyProfilePosts(App* app, ApiResult& result) {
@@ -548,11 +563,11 @@ Effects apply(App* app, const Action& action, bool& changed) {
                                             [&](const Status& status) { return status.cursorId == action.id; });
             if (found == statuses.end()) break;
             if (list == StatusList::Timeline) app->focusedRow = static_cast<int32_t>(found - statuses.begin());
+            navigate(app, View::Detail);
             app->opened = *found;
             app->voteSelection = 0;
             app->voteFocus = -1;
             app->revealed = false;
-            navigate(app, View::Detail);
             clearNotice(app);
             break;
         }
@@ -593,7 +608,6 @@ Effects apply(App* app, const Action& action, bool& changed) {
             clearNotice(app);
             break;
         case ActionType::RunSearch: {
-            changed = false;
             if (!signedIn(app)) break;
             const bool queued = std::any_of(app->queue.begin(), app->queue.end(),
                                             [](const Job& job) { return job.operation == Operation::Search; });
@@ -652,7 +666,8 @@ Effects apply(App* app, const Action& action, bool& changed) {
             break;
         case ActionType::Vote: {
             const Poll& poll = app->opened.poll;
-            if (!app->opened.hasPoll || poll.voted || poll.expired || static_cast<size_t>(action.value) >= poll.options.size()) {
+            if (!signedIn(app) || !app->opened.hasPoll || poll.voted || poll.expired ||
+                static_cast<size_t>(action.value) >= poll.options.size()) {
                 changed = false;
                 break;
             }
@@ -1064,9 +1079,13 @@ void handleResult(App* app) {
                 setNotice(app, result.error, true);
                 break;
             }
+            // Another poll may be open by now: its selection belongs to it
+            if (app->opened.hasPoll && app->opened.poll.id == result.poll.id) {
+                app->voteSelection = 0;
+                app->voteFocus = -1;
+            }
             changeWhere(app, [&](const Status& status) { return status.poll.id == result.poll.id; },
                         [&](Status& status) { status.poll = result.poll; });
-            app->voteSelection = 0;
             changed = true;
             break;
         case Operation::Pin:
