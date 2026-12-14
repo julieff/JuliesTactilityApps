@@ -3,6 +3,7 @@
 
 #include <app/event.h>
 #include <lvgl/fonts.h>
+#include <lvgl/grid_navigation.h>
 #include <lvgl/lvgl.h>
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/qr.h>
@@ -36,11 +37,23 @@ void onClicked(lv_event_t* event) {
     pushAction(appOf(event), type);
 }
 
+template <StatusList kind>
 void onRowClicked(lv_event_t* event) {
     auto* app = appOf(event);
+    const auto& statuses = statusList(app, kind);
     const int32_t index = valueOf(event);
-    if (index < 0 || static_cast<size_t>(index) >= app->statuses.size()) return;
-    pushAction(app, ActionType::Open, index, app->statuses[static_cast<size_t>(index)].cursorId);
+    if (index < 0 || static_cast<size_t>(index) >= statuses.size()) return;
+    pushAction(app, ActionType::Open, static_cast<int32_t>(kind), statuses[static_cast<size_t>(index)].cursorId);
+}
+
+lv_event_cb_t rowClick(StatusList kind) {
+    switch (kind) {
+        case StatusList::Timeline: return onRowClicked<StatusList::Timeline>;
+        case StatusList::Pinned: return onRowClicked<StatusList::Pinned>;
+        case StatusList::Profile: return onRowClicked<StatusList::Profile>;
+        case StatusList::Search: return onRowClicked<StatusList::Search>;
+    }
+    return onRowClicked<StatusList::Timeline>;
 }
 
 void onEscape(lv_event_t* event) {
@@ -148,6 +161,19 @@ const char* busyText(Operation operation) {
         case Operation::Favourite:
         case Operation::Boost: return "Updating...";
         case Operation::Revoke: return "Signing out...";
+        case Operation::Search: return "Searching...";
+        case Operation::Profile:
+        case Operation::ProfileStatuses:
+        case Operation::Relationship: return "Loading...";
+        case Operation::Follow:
+        case Operation::Unfollow:
+        case Operation::Mute:
+        case Operation::Unmute:
+        case Operation::Block:
+        case Operation::Unblock:
+        case Operation::Pin:
+        case Operation::Unpin: return "Updating...";
+        case Operation::Vote: return "Voting...";
     }
     return "";
 }
@@ -196,6 +222,7 @@ std::string badges(const Status& status) {
         text += badge;
     };
     if (status.visibility != "public") add(status.visibility.c_str());
+    if (status.pinned) add("Pinned");
     if (status.favourited) add(LV_SYMBOL_OK " Favourited");
     if (status.reblogged) add(LV_SYMBOL_LOOP " Boosted");
     if (status.hasMedia) add(LV_SYMBOL_IMAGE " Media");
@@ -269,14 +296,57 @@ void onRowFocused(lv_event_t* event) {
     appOf(event)->focusedRow = valueOf(event);
 }
 
+void onAuthorClicked(lv_event_t* event) {
+    auto* app = appOf(event);
+    pushAction(app, ActionType::OpenProfile, 0, app->opened.accountId);
+}
+
+void onFoundAccountClicked(lv_event_t* event) {
+    auto* app = appOf(event);
+    const int32_t index = valueOf(event);
+    if (index < 0 || static_cast<size_t>(index) >= app->search.accounts.size()) return;
+    pushAction(app, ActionType::OpenProfile, 0, app->search.accounts[static_cast<size_t>(index)].id);
+}
+
+void onVoteClicked(lv_event_t* event) {
+    pushAction(appOf(event), ActionType::Vote, valueOf(event));
+}
+
+lv_obj_t* addStatusRow(App* app, lv_obj_t* list, const Status& status, StatusList kind, int32_t index) {
+    const int32_t lineHeight = lv_font_get_line_height(lvgl_get_text_font(FONT_SIZE_DEFAULT));
+    auto* row = lvgl_list_add_button(list, nullptr, nullptr);
+    lv_obj_set_height(row, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
+    setValue(row, index);
+    lv_obj_add_event_cb(row, rowClick(kind), LV_EVENT_SHORT_CLICKED, app);
+    if (kind == StatusList::Timeline) lv_obj_add_event_cb(row, onRowFocused, LV_EVENT_FOCUSED, app);
+    lv_obj_add_event_cb(row, onEscape, LV_EVENT_KEY, app);
+
+    if (!status.boostedBy.empty()) {
+        createSingleLine(row, (LV_SYMBOL_LOOP " " + status.boostedBy + " boosted").c_str(), true);
+    }
+    createSingleLine(row, author(status).c_str(), true);
+    // Rows keep their warnings even when the open post was revealed
+    const std::string text = concealed(status) ? LV_SYMBOL_WARNING " " + warning(status)
+                                                : preview(status.content, PREVIEW_LENGTH);
+    auto* body = createLabel(row, text.empty() ? "(no text)" : text.c_str());
+    lv_label_set_long_mode(body, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(body, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_height(body, lineHeight * 4, 0);
+    const std::string meta = badges(status);
+    if (!meta.empty()) createSingleLine(row, meta.c_str(), true);
+    return row;
+}
+
 void renderTimeline(App* app) {
     std::string title = !signedIn(app) ? host(app->credentials.origin) : (app->feed == Feed::Home ? "Home" : "Public");
     auto* toolbar = createToolbar(app, title.c_str(), false);
     if (signedIn(app)) {
         addAction(app, toolbar, app->feed == Feed::Home ? "Public" : "Home", onClicked<ActionType::SwitchFeed>);
+        addAction(app, toolbar, "Find", onClicked<ActionType::ShowSearch>);
         addAction(app, toolbar, LV_SYMBOL_EDIT, onClicked<ActionType::NewPost>);
         addAction(app, toolbar, LV_SYMBOL_REFRESH, onClicked<ActionType::Refresh>);
-        addAction(app, toolbar, LV_SYMBOL_POWER, onClicked<ActionType::AskSignOut>);
+        addAction(app, toolbar, LV_SYMBOL_SETTINGS, onClicked<ActionType::ShowSettings>);
     } else {
         addAction(app, toolbar, LV_SYMBOL_REFRESH, onClicked<ActionType::Refresh>);
         addAction(app, toolbar, "Sign in", onClicked<ActionType::ShowSignIn>);
@@ -301,33 +371,11 @@ void renderTimeline(App* app) {
     auto* list = lvgl_list_create(app->container);
     lv_obj_set_width(list, LV_PCT(100));
     lv_obj_set_flex_grow(list, 1);
-    const int32_t lineHeight = lv_font_get_line_height(lvgl_get_text_font(FONT_SIZE_DEFAULT));
     const auto count = static_cast<int32_t>(app->statuses.size());
     const int32_t focus = std::clamp<int32_t>(app->focusedRow, 0, count);
     lv_obj_t* focused = nullptr;
     for (int32_t i = 0; i < count; i++) {
-        const auto& status = app->statuses[static_cast<size_t>(i)];
-        auto* row = lvgl_list_add_button(list, nullptr, nullptr);
-        lv_obj_set_height(row, LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_COLUMN);
-        setValue(row, i);
-        lv_obj_add_event_cb(row, onRowClicked, LV_EVENT_SHORT_CLICKED, app);
-        lv_obj_add_event_cb(row, onRowFocused, LV_EVENT_FOCUSED, app);
-        lv_obj_add_event_cb(row, onEscape, LV_EVENT_KEY, app);
-
-        if (!status.boostedBy.empty()) {
-            createSingleLine(row, (LV_SYMBOL_LOOP " " + status.boostedBy + " boosted").c_str(), true);
-        }
-        createSingleLine(row, author(status).c_str(), true);
-        // Rows keep their warnings even when the open post was revealed
-        const std::string text = concealed(status) ? LV_SYMBOL_WARNING " " + warning(status)
-                                                    : preview(status.content, PREVIEW_LENGTH);
-        auto* body = createLabel(row, text.empty() ? "(no text)" : text.c_str());
-        lv_label_set_long_mode(body, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_height(body, LV_SIZE_CONTENT);
-        lv_obj_set_style_max_height(body, lineHeight * 4, 0);
-        const std::string meta = badges(status);
-        if (!meta.empty()) createSingleLine(row, meta.c_str(), true);
+        auto* row = addStatusRow(app, list, app->statuses[static_cast<size_t>(i)], StatusList::Timeline, i);
         if (i == focus) focused = row;
     }
     if (app->moreAvailable && !app->reachedLimit) {
@@ -375,11 +423,47 @@ void createContent(lv_obj_t* parent, const std::string& content) {
     }
 }
 
+/** The options of a poll: buttons to vote while it is open, else the votes. Returns the widget to focus. */
+lv_obj_t* renderPoll(App* app, lv_obj_t* page, const Poll& poll) {
+    if (signedIn(app) && !poll.voted && !poll.expired) {
+        createLabel(page, poll.multiple ? "Choose one or more options:" : "Choose an option:", true);
+        auto* options = createRow(page);
+        lv_obj_t* focus = nullptr;
+        for (size_t i = 0; i < poll.options.size(); i++) {
+            const bool chosen = (app->voteSelection & (1u << i)) != 0;
+            const std::string text = std::string(chosen ? "[x] " : "[ ] ") + poll.options[i].title;
+            auto* button = createButton(app, options, text.c_str(), onVoteClicked);
+            setValue(button, static_cast<int32_t>(i));
+            if (static_cast<int32_t>(i) == app->voteFocus) focus = button;
+        }
+        lvgl_grid_navigation_add(options);
+        auto* submit = createButton(app, page, "Vote", onClicked<ActionType::SubmitVote>);
+        lv_obj_set_width(submit, LV_PCT(100));
+        if (app->voteSelection != 0) focus = submit;
+        return focus;
+    }
+    uint32_t total = 0;
+    for (const auto& option : poll.options) total += option.votes;
+    if (poll.expired) createLabel(page, "Poll closed", true);
+    else if (!signedIn(app)) createLabel(page, "Sign in to vote in this poll. Results so far:", true);
+    else createLabel(page, "Poll results", true);
+    for (size_t i = 0; i < poll.options.size(); i++) {
+        const auto& option = poll.options[i];
+        const uint32_t percent = total == 0 ? 0 : option.votes * 100 / total;
+        const bool own = std::find(poll.ownVotes.begin(), poll.ownVotes.end(), static_cast<uint32_t>(i)) !=
+                         poll.ownVotes.end();
+        std::string text = option.title + ": " + std::to_string(option.votes) + " (" + std::to_string(percent) + "%)";
+        if (own) text += " (your vote)";
+        createLabel(page, text.c_str());
+    }
+    return nullptr;
+}
+
 void renderDetail(App* app) {
     createToolbar(app, "Post", true);
     auto* page = createPage(app);
-    if (app->selected >= app->statuses.size()) return;
-    const auto& status = app->statuses[app->selected];
+    if (app->opened.id.empty()) return;
+    const Status& status = app->opened;
 
     if (!status.boostedBy.empty()) {
         createLabel(page, (LV_SYMBOL_LOOP " Boosted by " + status.boostedBy).c_str(), true);
@@ -398,6 +482,13 @@ void renderDetail(App* app) {
             createButton(app, actions, status.reblogged ? LV_SYMBOL_CLOSE " Unboost" : LV_SYMBOL_LOOP " Boost",
                          onClicked<ActionType::Boost>);
         }
+        if (!status.accountId.empty() && status.accountId != app->account.id) {
+            createButton(app, actions, "Profile", onAuthorClicked);
+        }
+        if (!status.accountId.empty() && status.accountId == app->account.id) {
+            createButton(app, actions, status.pinned ? "Unpin" : "Pin",
+                         status.pinned ? onClicked<ActionType::Unpin> : onClicked<ActionType::Pin>);
+        }
     }
 
     if (!status.spoiler.empty() || status.filtered) {
@@ -410,7 +501,9 @@ void renderDetail(App* app) {
     }
     if (status.truncated) createLabel(page, "Part of this post was too long to show.", true);
     if (status.hasMedia) createLabel(page, LV_SYMBOL_IMAGE " Has attachments, which this app doesn't show.", true);
-    if (status.hasPoll) createLabel(page, LV_SYMBOL_LIST " Has a poll, which this app doesn't show.", true);
+    lv_obj_t* focus = nullptr;
+    if (status.hasPoll && !hidden(app, status)) focus = renderPoll(app, page, status.poll);
+    if (focus != nullptr) lv_group_focus_obj(focus);
 }
 
 void updateCounter(App* app) {
@@ -448,6 +541,130 @@ void renderCompose(App* app) {
     lv_group_focus_obj(app->textField);
 }
 
+void renderSettings(App* app) {
+    createToolbar(app, "Settings", true);
+    auto* page = createPage(app);
+    if (signedIn(app)) {
+        createLabel(page, ("Signed in as @" + app->account.acct + " on " + host(app->credentials.origin)).c_str(), true);
+    }
+    if (signedIn(app)) {
+        lv_obj_set_width(createButton(app, page, "My profile", onClicked<ActionType::ShowOwnProfile>), LV_PCT(100));
+    }
+    createNotice(app, page);
+    lv_obj_set_width(createButton(app, page, LV_SYMBOL_POWER " Sign out", onClicked<ActionType::AskSignOut>), LV_PCT(100));
+}
+
+void renderSearch(App* app) {
+    createToolbar(app, "Search", true);
+    auto* page = createPage(app);
+    app->searchField = createInput(app, page, app->searchInput.c_str(), "Name, @account or text", MAX_SEARCH_QUERY,
+                                   true);
+    lv_obj_add_event_cb(app->searchField, onClicked<ActionType::RunSearch>, LV_EVENT_READY, app);
+    lv_group_focus_obj(app->searchField);
+    createNotice(app, page);
+    lv_obj_set_width(createButton(app, page, "Search", onClicked<ActionType::RunSearch>), LV_PCT(100));
+    if (app->searched && app->search.accounts.empty() && app->search.statuses.empty()) {
+        createLabel(page, "Nothing found");
+    }
+    if (!app->search.accounts.empty()) {
+        createLabel(page, "Accounts", true);
+        auto* list = lvgl_list_create(page);
+        lv_obj_set_width(list, LV_PCT(100));
+        for (size_t i = 0; i < app->search.accounts.size(); i++) {
+            const auto& profile = app->search.accounts[i];
+            auto* row = lvgl_list_add_button(list, nullptr, nullptr);
+            setValue(row, static_cast<int32_t>(i));
+            lv_obj_add_event_cb(row, onFoundAccountClicked, LV_EVENT_SHORT_CLICKED, app);
+            lv_obj_add_event_cb(row, onEscape, LV_EVENT_KEY, app);
+            createSingleLine(row, (profile.displayName.empty() ? profile.acct : profile.displayName).c_str());
+            createSingleLine(row, ("@" + profile.acct).c_str(), true);
+        }
+        lvgl_list_hide_last_divider(list);
+    }
+    if (!app->search.statuses.empty()) {
+        createLabel(page, "Posts", true);
+        auto* list = lvgl_list_create(page);
+        lv_obj_set_width(list, LV_PCT(100));
+        for (size_t i = 0; i < app->search.statuses.size(); i++) {
+            addStatusRow(app, list, app->search.statuses[i], StatusList::Search, static_cast<int32_t>(i));
+        }
+        lvgl_list_hide_last_divider(list);
+    }
+}
+
+/** What the relationship with the account is, as words, empty when there is nothing to say */
+std::string relationshipText(const Relationship& relationship) {
+    std::string text;
+    auto add = [&](const char* word) {
+        if (!text.empty()) text += "  ";
+        text += word;
+    };
+    if (relationship.followedBy) add("Follows you");
+    if (relationship.blockedBy) add("Blocks you");
+    if (relationship.following) add("Following");
+    if (relationship.requested) add("Requested");
+    if (relationship.muting) add("Muted");
+    if (relationship.blocking) add("Blocked");
+    return text;
+}
+
+void renderProfile(App* app) {
+    const bool own = app->profileId == app->account.id;
+    const std::string title = !app->profileLoaded ? std::string("Profile")
+                              : app->profile.displayName.empty() ? app->profile.acct : app->profile.displayName;
+    createToolbar(app, title.c_str(), true);
+    auto* page = createPage(app);
+    createNotice(app, page);
+    if (app->profileLoaded) {
+        if (!app->profile.displayName.empty()) createLabel(page, app->profile.displayName.c_str());
+        createLabel(page, ("@" + app->profile.acct).c_str(), true);
+        createLabel(page, (std::to_string(app->profile.followers) + " followers, " +
+                           std::to_string(app->profile.following) + " following, " +
+                           std::to_string(app->profile.statuses) + " posts").c_str(), true);
+        if (!app->profile.note.empty()) createLabel(page, app->profile.note.c_str());
+        if (!own) {
+            const std::string relation = relationshipText(app->relationship);
+            if (!relation.empty()) createLabel(page, relation.c_str(), true);
+            auto* actions = createRow(page);
+            const bool followed = app->relationship.following || app->relationship.requested;
+            createButton(app, actions, followed ? "Unfollow" : "Follow",
+                         followed ? onClicked<ActionType::Unfollow> : onClicked<ActionType::Follow>);
+            createButton(app, actions, app->relationship.muting ? "Unmute" : "Mute",
+                         app->relationship.muting ? onClicked<ActionType::Unmute> : onClicked<ActionType::Mute>);
+            if (app->relationship.blocking) {
+                createButton(app, actions, "Unblock", onClicked<ActionType::Unblock>);
+            } else {
+                createButton(app, actions, "Block", onClicked<ActionType::AskBlock>);
+            }
+            lvgl_grid_navigation_add(actions);
+        }
+    }
+
+    if (!app->pinnedStatuses.empty()) {
+        createLabel(page, "Pinned", true);
+        auto* list = lvgl_list_create(page);
+        lv_obj_set_width(list, LV_PCT(100));
+        for (size_t i = 0; i < app->pinnedStatuses.size(); i++) {
+            addStatusRow(app, list, app->pinnedStatuses[i], StatusList::Pinned, static_cast<int32_t>(i));
+        }
+        lvgl_list_hide_last_divider(list);
+    }
+    if (app->profileLoaded) createLabel(page, "Posts", true);
+    if (!app->profileStatuses.empty()) {
+        auto* list = lvgl_list_create(page);
+        lv_obj_set_width(list, LV_PCT(100));
+        for (size_t i = 0; i < app->profileStatuses.size(); i++) {
+            addStatusRow(app, list, app->profileStatuses[i], StatusList::Profile, static_cast<int32_t>(i));
+        }
+        lvgl_list_hide_last_divider(list);
+    } else if (app->profileLoaded) {
+        createLabel(page, "No posts to show");
+    }
+    if (app->profileMoreAvailable) {
+        createButton(app, page, LV_SYMBOL_DOWN " Load older posts", onClicked<ActionType::LoadMore>);
+    }
+}
+
 void forgetWidgets(App* app) {
     app->noticeLabel = nullptr;
     app->serverField = nullptr;
@@ -455,8 +672,19 @@ void forgetWidgets(App* app) {
     app->textField = nullptr;
     app->spoilerField = nullptr;
     app->counter = nullptr;
+    app->searchField = nullptr;
 }
 
+}
+
+tt::std::vector<Status>& statusList(App* app, StatusList list) {
+    switch (list) {
+        case StatusList::Timeline: return app->statuses;
+        case StatusList::Pinned: return app->pinnedStatuses;
+        case StatusList::Profile: return app->profileStatuses;
+        case StatusList::Search: return app->search.statuses;
+    }
+    return app->statuses;
 }
 
 void pushAction(App* app, ActionType type, int32_t value, std::string id) {
@@ -482,6 +710,7 @@ void readInputs(App* app) {
     if (app->codeField != nullptr) app->codeInput = lv_textarea_get_text(app->codeField);
     if (app->textField != nullptr) app->draftText = lv_textarea_get_text(app->textField);
     if (app->spoilerField != nullptr) app->draftSpoiler = lv_textarea_get_text(app->spoilerField);
+    if (app->searchField != nullptr) app->searchInput = lv_textarea_get_text(app->searchField);
 }
 
 void render(App* app) {
@@ -500,6 +729,9 @@ void render(App* app) {
         case View::Timeline: renderTimeline(app); break;
         case View::Detail: renderDetail(app); break;
         case View::Compose: renderCompose(app); break;
+        case View::Settings: renderSettings(app); break;
+        case View::Search: renderSearch(app); break;
+        case View::Profile: renderProfile(app); break;
     }
 }
 

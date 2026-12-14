@@ -10,8 +10,11 @@ A text client for one Mastodon account, or for reading a server's public posts w
 - New posts and replies, with an optional content warning
 - Favourite and unfavourite, boost and unboost
 - Browse a server's public timeline without signing in, where the server allows it
+- Search for accounts and posts (at most ten of each are shown), and open an account's profile with its pinned and newest posts
+- Follow and unfollow, mute and unmute, block and unblock (blocking asks first)
+- Vote in polls, and pin or unpin your own posts. Polls show at most eight options, and only those can be voted for. Voting needs a sign-in.
 
-The app shows text only. Images, video, audio and polls aren't shown: a post that has them is marked "Media" or "Poll". It has no notifications, search, profiles or account settings. Emoji and characters that the device's font lacks aren't shown.
+The app shows text only. Images, video and audio aren't shown: a post that has them is marked "Media". Polls show their options and votes. It has no notifications, lists, bookmarks, direct messages or account settings. Emoji and characters that the device's font lacks aren't shown.
 
 ## Sign in
 
@@ -32,13 +35,13 @@ The phone can't reach the device when it is on another network or mobile data, o
 
 The authorization code travels from the phone to the device over plain HTTP on the local network. On its own it is of no use: exchanging it for a token also needs the PKCE verifier and the app's registration secret, which stay on the device.
 
-The app asks for these permissions: reading your account and posts, writing posts, and favouriting. Sign-in uses PKCE (RFC 7636) with secure random numbers from the device's hardware random number generator (`/dev/urandom` on the simulator). Mastodon has supported PKCE since 4.3. Older servers ignore it, and then the code and the app's registration secret alone protect the exchange.
+The app asks for these permissions: reading your account, posts and follows, searching, writing posts, favouriting, voting, pinning posts, and changing who you follow, mute and block. A sign-in from before version 0.2 doesn't have the last ones: the app then asks you to sign out and sign in again to use search, profiles, follows, mutes, blocks and pins. Sign-in uses PKCE (RFC 7636) with secure random numbers from the device's hardware random number generator (`/dev/urandom` on the simulator). Mastodon has supported PKCE since 4.3. Older servers ignore it, and then the code and the app's registration secret alone protect the exchange.
 
 **The access token is stored unencrypted** in the app's data folder on the device, together with the server address and the app registration. Tactility's storage has no file permissions, so anyone who can read the device's storage or its SD card can use your account until you sign out or revoke the token. On the simulator, which uses the host's file system, the file is created readable only by its owner. The app shows this before you sign in. The token is never logged, and requests to the server don't follow redirects, so it is only sent to the server you entered.
 
 ## Sign out
 
-The power button on the timeline signs out. The app deletes the saved sign-in as soon as you confirm, then asks the server to revoke the token. If the server doesn't confirm the revocation (for example while offline), the app is still signed out on the device and tells you so. If the app closes before the revocation finishes, the token stays valid on the server. Revoke "Tactility Mastodon" under **Preferences → Account → Authorized apps** on the server's website to be sure.
+The settings button (gear icon) on the timeline opens the settings, which has your profile and the sign-out button. Signing out deletes the saved sign-in as soon as you confirm, then asks the server to revoke the token. If the server doesn't confirm the revocation (for example while offline), the app is still signed out on the device and tells you so. If the app closes before the revocation finishes, the token stays valid on the server. Revoke "Tactility Mastodon" under **Preferences → Account → Authorized apps** on the server's website to be sure.
 
 ## Posting
 
@@ -73,4 +76,4 @@ The simulator SDK doesn't add the headers of `json-stream-module` by itself, so 
 
 ## Tests
 
-`tests/run.sh` builds and runs host tests of PKCE, form encoding and server addresses, the HTML-to-text conversion, the checks of the browser's redirect (state, code and errors), timeline and account parsing (boosts, filters, malformed and oversized data), and the requests and failures of the API with a mock HTTP client (sign-in with and without the local redirect, pagination, uncertain posts, reply visibility). It needs a C++17 compiler and the downloaded Linux SDK (`~/.tactility/sdk/0.9.0-dev` by default; set `TACTILITY_SDK_PATH` and `TACTILITY_SDK_VERSION` to use another).
+`tests/run.sh` builds and runs host tests of PKCE, form encoding and server addresses, the HTML-to-text conversion, the checks of the browser's redirect (state, code and errors), timeline, account, poll, profile, relationship and search parsing (boosts, filters, malformed and oversized data), and the requests and failures of the API with a mock HTTP client (sign-in with and without the local redirect, pagination, uncertain posts, reply visibility). It needs a C++17 compiler and the downloaded Linux SDK (`~/.tactility/sdk/0.9.0-dev` by default; set `TACTILITY_SDK_PATH` and `TACTILITY_SDK_VERSION` to use another).
