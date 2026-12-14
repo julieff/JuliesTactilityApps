@@ -36,10 +36,15 @@ void clearNotice(App* app) {
 
 constexpr size_t MAX_HISTORY = 16;
 
+/** Copies a string into the external-memory type that the history keeps */
+tt::std::string toHistoryString(const std::string& text) {
+    return tt::std::string(text.begin(), text.end());
+}
+
 /** Shows another view, and remembers the one that was left with the post and the account open in it */
 void navigate(App* app, View view) {
     if (app->history.size() >= MAX_HISTORY) app->history.erase(app->history.begin());
-    app->history.push_back({ app->view, app->opened, app->revealed, app->profileId });
+    app->history.push_back({ app->view, app->opened, app->revealed, toHistoryString(app->profileId) });
     app->view = view;
 }
 
@@ -67,7 +72,7 @@ void forgetAccountViews(App* app) {
     resetProfile(app);
 }
 
-/** Changes every copy of the posts that match, in the lists and in the detail view */
+/** Changes every copy of the posts that match: in the lists, the detail view and the views that Back returns to */
 template <typename Match, typename Change>
 void changeWhere(App* app, Match match, Change change) {
     tt::std::vector<Status>* lists[] = { &app->statuses, &app->pinnedStatuses, &app->profileStatuses,
@@ -78,6 +83,9 @@ void changeWhere(App* app, Match match, Change change) {
         }
     }
     if (match(app->opened)) change(app->opened);
+    for (auto& entry : app->history) {
+        if (match(entry.opened)) change(entry.opened);
+    }
 }
 
 Job accountJob(const App* app, Operation operation, bool pinnedOnly = false, const std::string& cursor = {}) {
@@ -133,11 +141,12 @@ void returnView(App* app) {
     app->revealed = entry.revealed;
     app->voteSelection = 0;
     app->voteFocus = -1;
-    if (entry.profileId.empty()) {
+    const std::string profileId(entry.profileId.begin(), entry.profileId.end());
+    if (profileId.empty()) {
         app->profileId.clear();
         resetProfile(app);
-    } else if (entry.profileId != app->profileId) {
-        loadProfile(app, entry.profileId);
+    } else if (profileId != app->profileId) {
+        loadProfile(app, profileId);
     }
 }
 

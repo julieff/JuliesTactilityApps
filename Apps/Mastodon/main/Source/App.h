@@ -9,6 +9,7 @@
 #include <tactility/Memory.hpp>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/std/deque.hpp>
+#include <tactility/std/string.hpp>
 #include <tactility/std/vector.hpp>
 
 #include <string>
@@ -22,7 +23,7 @@ struct NavEntry {
     View view = View::Timeline;
     Status opened;
     bool revealed = false;
-    std::string profileId;
+    tt::std::string profileId;
 };
 
 /** The lists that show posts. The detail view opens a copy of a post, found in one of them by its id. */
