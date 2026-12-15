@@ -92,4 +92,71 @@ int main() {
     assert(!mastodon::jsonObjectString(R"({"error":"a","error":"b"})", "error", value));
     assert(!mastodon::jsonObjectString(R"({"error":""})", "error", value));
     assert(!mastodon::jsonObjectString(R"({"error":"a"} x)", "error", value));
+
+    // Polls, and the pinned flag and account id of a status
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"id":"77","acct":"a"},"pinned":true,"poll":{"id":"p1",
+        "expired":false,"multiple":true,"voted":null,"votes_count":5,
+        "options":[{"title":"Yes","votes_count":3},{"title":"No","votes_count":2}],"own_votes":null}}])",
+                                   statuses, error, received, nextCursor));
+    assert(statuses[0].accountId == "77" && statuses[0].pinned && statuses[0].hasPoll);
+    assert(statuses[0].poll.id == "p1" && statuses[0].poll.multiple && !statuses[0].poll.expired);
+    assert(!statuses[0].poll.voted && statuses[0].poll.votes == 5 && statuses[0].poll.ownVotes.empty());
+    assert(statuses[0].poll.options.size() == 2 && statuses[0].poll.options[1].title == "No");
+    assert(statuses[0].poll.options[0].votes == 3 && !statuses[0].truncated);
+
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"poll":{"id":"p","expired":true,
+        "multiple":false,"voted":true,"votes_count":1,"options":[{"title":"A","votes_count":1}],"own_votes":[0]}}])",
+                                   statuses, error, received, nextCursor));
+    assert(statuses[0].poll.expired && statuses[0].poll.voted && statuses[0].poll.ownVotes.size() == 1);
+    assert(statuses[0].poll.ownVotes[0] == 0 && !statuses[0].pinned);
+
+    // More options than the app shows are cut and marked as truncated
+    std::string twelve = "[";
+    for (int i = 0; i < 12; i++) twelve += std::string(i ? "," : "") + R"({"title":"o","votes_count":0})";
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"poll":{"id":"p","options":)" + twelve +
+                                   "]}}]", statuses, error, received, nextCursor));
+    assert(statuses[0].poll.options.size() == 8 && statuses[0].truncated);
+    // A poll without an id is invalid, and a null poll is no poll
+    assert(!mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"poll":{"expired":false}}])",
+                                    statuses, error, received, nextCursor));
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"poll":null}])", statuses, error, received,
+                                   nextCursor));
+    assert(!statuses[0].hasPoll);
+
+    mastodon::Poll poll;
+    assert(mastodon::parsePoll(R"({"id":"p","voted":true,"votes_count":2,"options":[{"title":"A","votes_count":2}],
+        "own_votes":[0]})", poll));
+    assert(poll.voted && poll.votes == 2 && poll.ownVotes.size() == 1 && poll.options.size() == 1);
+    assert(!mastodon::parsePoll(R"({"votes_count":2})", poll) && poll.id == "p");
+
+    // Accounts with their profile
+    mastodon::Profile profile;
+    assert(mastodon::parseProfile(R"({"id":"9","acct":"carol@example.com","display_name":"Carol",
+        "note":"<p>Hi &amp; bye</p>","followers_count":12,"following_count":3,"statuses_count":40,"locked":true})",
+                                  profile));
+    assert(profile.id == "9" && profile.acct == "carol@example.com" && profile.displayName == "Carol");
+    assert(profile.note == "Hi & bye" && profile.followers == 12 && profile.following == 3);
+    assert(profile.statuses == 40 && profile.locked);
+    assert(!mastodon::parseProfile(R"({"id":"9","display_name":"x"})", profile) && profile.id == "9");
+
+    // Relationships: one object when changed, an array when looked up, null means no
+    mastodon::Relationship relationship;
+    assert(mastodon::parseRelationship(R"({"id":"9","following":true,"requested":false,"followed_by":true,
+        "muting":false,"blocking":false,"blocked_by":null})", relationship));
+    assert(relationship.following && relationship.followedBy && !relationship.blockedBy && !relationship.muting);
+    tt::std::vector<mastodon::Relationship> relationships;
+    assert(mastodon::parseRelationships(R"([{"following":false,"muting":true,"blocking":false}])", relationships));
+    assert(relationships.size() == 1 && relationships[0].muting && !relationships[0].following);
+    assert(!mastodon::parseRelationships("{}", relationships) && relationships.size() == 1);
+
+    // Search: accounts and posts, and posts that a "hide" filter matched are left out
+    mastodon::SearchResult search;
+    assert(mastodon::parseSearch(R"({"accounts":[{"id":"9","acct":"carol","display_name":"Carol"}],
+        "statuses":[{"id":"5","account":{"acct":"dan"},"content":"<p>hi</p>"},
+                    {"id":"6","account":{"acct":"e"},"filtered":[{"filter":{"title":"x","filter_action":"hide"}}]}],
+        "hashtags":[]})", search, error));
+    assert(search.accounts.size() == 1 && search.accounts[0].acct == "carol");
+    assert(search.statuses.size() == 1 && search.statuses[0].id == "5" && search.statuses[0].content == "hi");
+    assert(!mastodon::parseSearch(R"({"accounts":[{"id":"9"}]})", search, error) && !error.empty());
+    assert(search.accounts.size() == 1);
 }

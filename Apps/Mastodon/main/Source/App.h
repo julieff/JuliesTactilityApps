@@ -9,24 +9,38 @@
 #include <tactility/Memory.hpp>
 #include <tactility/concurrent/task_event_group.h>
 #include <tactility/std/deque.hpp>
+#include <tactility/std/string.hpp>
 #include <tactility/std/vector.hpp>
 
 #include <string>
 
 namespace mastodon {
 
-enum class View { SignIn, Authorize, Timeline, Detail, Compose };
+enum class View { SignIn, Authorize, Timeline, Detail, Compose, Settings, Search, Profile };
 enum class Feed { Home, Public };
+/** A view that Back returns to, with the post and the account that were open in it */
+struct NavEntry {
+    View view = View::Timeline;
+    Status opened;
+    bool revealed = false;
+    tt::std::string profileId;
+};
+
+/** The lists that show posts. The detail view opens a copy of a post, found in one of them by its id. */
+enum class StatusList { Timeline, Pinned, Profile, Search };
 
 enum class ActionType {
     Back, StartSignIn, BrowsePublic, SubmitCode, Refresh, LoadMore, SwitchFeed, Open, Reveal,
-    NewPost, Reply, Favourite, Boost, Send, AskSignOut, SignOut, ShowSignIn, UseCode
+    NewPost, Reply, Favourite, Boost, Send, ShowSettings, AskSignOut, SignOut, ShowSignIn, UseCode,
+    ShowSearch, RunSearch, OpenProfile, ShowOwnProfile, Follow, Unfollow, Mute, Unmute, AskBlock, Block, Unblock,
+    Vote, SubmitVote, Pin, Unpin
 };
 
 struct Action {
     ActionType type;
     int32_t value = 0;
-    /** Open: the timeline entry chosen, so that it is found again when the list changed meanwhile */
+    /** Open: the list of the post as StatusList, and the id of the post, so that it is found again when the list
+     *  changed meanwhile. OpenProfile: the account id. Vote: the option index in value. */
     std::string id;
 };
 
@@ -102,9 +116,33 @@ struct App {
     /** The row that gets the focus when the timeline is built again */
     int32_t focusedRow = 0;
 
-    // Detail
-    size_t selected = 0;
+    // Views that were left, the newest last: back goes to the newest
+    tt::std::vector<NavEntry> history;
+
+    // Detail. The post is a copy, as it can come from a profile or a search.
+    Status opened;
     bool revealed = false;
+    /** The options of the poll that are selected to vote for, as bits of their indexes */
+    uint32_t voteSelection = 0;
+    /** The option that was toggled last, which keeps the focus when the view is built again */
+    int32_t voteFocus = -1;
+
+    // Search
+    std::string searchInput;
+    SearchResult search;
+    /** A search finished for the current results, so that "nothing found" can be shown */
+    bool searched = false;
+
+    // Profile of an account, empty when none is open
+    std::string profileId;
+    Profile profile;
+    /** Whether the profile arrived, so that the view doesn't show a placeholder as the profile */
+    bool profileLoaded = false;
+    Relationship relationship;
+    tt::std::vector<Status> pinnedStatuses;
+    tt::std::vector<Status> profileStatuses;
+    bool profileMoreAvailable = false;
+    std::string profileOlderCursor;
 
     // Compose. The draft stays until the server confirmed the post.
     std::string draftText;
@@ -126,6 +164,7 @@ struct App {
     lv_obj_t* textField = nullptr;
     lv_obj_t* spoilerField = nullptr;
     lv_obj_t* counter = nullptr;
+    lv_obj_t* searchField = nullptr;
 };
 
 /** Owns an App allocated with tt::newObject() */
@@ -135,6 +174,8 @@ struct AppDeleter {
 
 /** Requires the LVGL lock */
 void pushAction(App* app, ActionType type, int32_t value = 0, std::string id = {});
+/** The list of posts that a StatusList names */
+tt::std::vector<Status>& statusList(App* app, StatusList list);
 /** Builds the current view. Requires the LVGL lock. */
 void render(App* app);
 /** Updates the notice without building the view again. Requires the LVGL lock. */

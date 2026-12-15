@@ -6,6 +6,10 @@
 
 namespace {
 
+#define SCOPE_ENCODED \
+    "read%3Aaccounts%20read%3Astatuses%20read%3Asearch%20read%3Afollows%20write%3Astatuses%20write%3Afavourites" \
+    "%20write%3Afollows%20write%3Amutes%20write%3Ablocks%20write%3Aaccounts"
+
 struct Recorded {
     std::string origin, path, method, token, body, idempotencyKey;
 };
@@ -66,7 +70,7 @@ int main() {
     assert(result.credentials.clientId == "cid" && result.credentials.clientSecret == "csecret");
     assert(requests.back().path == "/api/v1/apps" && requests.back().method == "POST" && requests.back().token.empty());
     assert(requests.back().body == "client_name=Tactility%20Mastodon&redirect_uris=urn%3Aietf%3Awg%3Aoauth%3A2.0%3Aoob"
-                                   "&scopes=read%3Aaccounts%20read%3Astatuses%20write%3Astatuses%20write%3Afavourites");
+                                   "&scopes=" SCOPE_ENCODED);
 
     // A registration without a secret is refused
     responses.push_back(ok(R"({"client_id":"cid"})"));
@@ -75,13 +79,13 @@ int main() {
     // The authorization URL carries the PKCE challenge
     std::string url = authorizationUrl(result.credentials, "CHALLENGE", "", "");
     assert(url == "https://social.example/oauth/authorize?response_type=code&client_id=cid&redirect_uri="
-                  "urn%3Aietf%3Awg%3Aoauth%3A2.0%3Aoob&scope=read%3Aaccounts%20read%3Astatuses%20write%3Astatuses"
-                  "%20write%3Afavourites&code_challenge=CHALLENGE&code_challenge_method=S256");
+                  "urn%3Aietf%3Awg%3Aoauth%3A2.0%3Aoob&scope=" SCOPE_ENCODED
+                  "&code_challenge=CHALLENGE&code_challenge_method=S256");
     // With the local callback, and the state that ties the redirect to this sign-in
     url = authorizationUrl(result.credentials, "CHALLENGE", "http://192.168.1.23:4321/callback", "abc123");
     assert(url == "https://social.example/oauth/authorize?response_type=code&client_id=cid&redirect_uri="
-                  "http%3A%2F%2F192.168.1.23%3A4321%2Fcallback&scope=read%3Aaccounts%20read%3Astatuses"
-                  "%20write%3Astatuses%20write%3Afavourites&code_challenge=CHALLENGE&code_challenge_method=S256"
+                  "http%3A%2F%2F192.168.1.23%3A4321%2Fcallback&scope=" SCOPE_ENCODED
+                  "&code_challenge=CHALLENGE&code_challenge_method=S256"
                   "&state=abc123");
 
     // Registration with the local callback keeps the typed code possible too
@@ -270,5 +274,104 @@ int main() {
     assert(canBoost(status));
     status.visibility = "private";
     assert(!canBoost(status));
+
+    // Search: the query is form-encoded, and an empty one isn't sent
+    job = {};
+    job.operation = Operation::Search;
+    job.credentials = signedIn();
+    job.query = "a&b c";
+    responses.push_back(ok(R"({"accounts":[],"statuses":[]})"));
+    result = execute(http, job);
+    assert(result.error.empty() && requests.back().method == "GET" && requests.back().token == "token");
+    assert(requests.back().path == "/api/v2/search?q=a%26b%20c&limit=10&resolve=true");
+    job.query = "  ";
+    const size_t beforeSearch = requests.size();
+    assert(!execute(http, job).error.empty() && requests.size() == beforeSearch);
+
+    // A token from before the search scope was added: the message says how to get the scope
+    job.query = "x";
+    responses.push_back(failed(403, "Not allowed by the server (HTTP 403)", false));
+    assert(execute(http, job).error == "Not allowed by the server (HTTP 403). Sign out and sign in again to allow this");
+    // Profile statuses: pinned posts, or a page of older posts
+    job = {};
+    job.operation = Operation::ProfileStatuses;
+    job.credentials.origin = "https://social.example";
+    job.accountId = "109";
+    job.pinnedOnly = true;
+    responses.push_back(ok("[]"));
+    result = execute(http, job);
+    assert(result.error.empty() && result.statuses.empty());
+    assert(requests.back().path == "/api/v1/accounts/109/statuses?limit=20&pinned=true" && requests.back().token.empty());
+    job.pinnedOnly = false;
+    job.cursor = "500";
+    responses.push_back(ok("[]"));
+    assert(execute(http, job).error.empty());
+    assert(requests.back().path == "/api/v1/accounts/109/statuses?limit=20&max_id=500");
+    // Profile: no token needed, and a malformed id isn't sent
+    job = {};
+    job.operation = Operation::Profile;
+    job.credentials.origin = "https://social.example";
+    job.accountId = "109";
+    responses.push_back(ok(R"({"id":"109","acct":"carol","display_name":"Carol","note":"","followers_count":1})"));
+    result = execute(http, job);
+    assert(result.error.empty() && result.profile.acct == "carol" && result.accountId == "109");
+    assert(requests.back().path == "/api/v1/accounts/109" && requests.back().token.empty());
+    job.accountId = "../1";
+    const size_t beforeProfile = requests.size();
+    assert(!execute(http, job).error.empty() && requests.size() == beforeProfile);
+
+    // Relationships: a lookup is an array, a change answers with the new relationship
+    job = {};
+    job.operation = Operation::Relationship;
+    job.credentials = signedIn();
+    job.accountId = "109";
+    responses.push_back(ok(R"([{"id":"109","following":true,"muting":false,"blocking":false,"followed_by":false}])"));
+    result = execute(http, job);
+    assert(result.error.empty() && result.relationships.size() == 1 && result.relationships[0].following);
+    assert(requests.back().method == "GET" && requests.back().path == "/api/v1/accounts/relationships?id[]=109");
+    responses.push_back(ok("[]"));
+    assert(!execute(http, job).error.empty());
+
+    job = {};
+    job.operation = Operation::Block;
+    job.credentials = signedIn();
+    job.accountId = "109";
+    responses.push_back(ok(R"({"id":"109","blocking":true,"following":false})"));
+    result = execute(http, job);
+    assert(result.error.empty() && result.relationship.blocking && !result.relationship.following);
+    assert(requests.back().method == "POST" && requests.back().path == "/api/v1/accounts/109/block");
+    assert(requests.back().token == "token");
+    job.operation = Operation::Unfollow;
+    responses.push_back(ok(R"({"id":"109","following":false})"));
+    assert(execute(http, job).error.empty() && requests.back().path == "/api/v1/accounts/109/unfollow");
+    job.credentials = {"https://social.example", "client", "secret", ""};
+    assert(execute(http, job).error == "Sign in first");
+
+    // Votes: the chosen options are sent, and an empty choice isn't
+    job = {};
+    job.operation = Operation::Vote;
+    job.credentials = signedIn();
+    job.statusId = "p1";
+    job.choices = {0, 2};
+    responses.push_back(ok(R"({"id":"p1","voted":true,"votes_count":2,"options":[],"own_votes":[0,2]})"));
+    result = execute(http, job);
+    assert(result.error.empty() && result.poll.voted && result.poll.ownVotes.size() == 2);
+    assert(requests.back().method == "POST" && requests.back().path == "/api/v1/polls/p1/votes");
+    assert(requests.back().body == "choices[]=0&choices[]=2");
+    job.choices.clear();
+    const size_t beforeVote = requests.size();
+    assert(!execute(http, job).error.empty() && requests.size() == beforeVote);
+
+    // Pinning a post answers with the post
+    job = {};
+    job.operation = Operation::Pin;
+    job.credentials = signedIn();
+    job.statusId = "5";
+    responses.push_back(ok(R"({"id":"5","pinned":true,"account":{"id":"109","acct":"me"},"content":"x"})"));
+    result = execute(http, job);
+    assert(result.error.empty() && result.status.pinned);
+    assert(requests.back().method == "POST" && requests.back().path == "/api/v1/statuses/5/pin");
+    responses.push_back(failed(403, "Not allowed by the server (HTTP 403)", false));
+    assert(execute(http, job).error.find("Sign out and sign in again") != std::string::npos);
     assert(responses.empty());
 }
