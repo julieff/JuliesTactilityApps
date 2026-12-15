@@ -7,6 +7,7 @@ See Tactility ADR 0003 and ADR 0017. Allocate state with external RAM as the des
   In C++ use `tt::newObject<T>()` and `tt::deleteObject()` (`<tactility/Memory.hpp>`). Check for `nullptr`.
 - With a lifecycle (an app's `main()`): allocate on start, free on stop.
 - Containers that live long use the `tt::std` replacements from the SDK: `tt::std::vector`, `tt::std::deque`, `tt::std::map` and `tt::std::string` (`<tactility/std/*.hpp>`). They prefer external RAM.
+- `tt::std::string` is a different type from `std::string`: there is no implicit conversion, and comparing or assigning them doesn't compile. Convert at the boundary, e.g. `tt::std::string(text.begin(), text.end())` and `std::string(value.begin(), value.end())`.
 - Large buffers in functions with small stacks go on the heap. Don't share a static buffer between callers that can run at the same time.
 
 Stays in internal RAM: `const` data (flash), DMA buffers, interrupt handler data, and code that runs with the flash cache off.

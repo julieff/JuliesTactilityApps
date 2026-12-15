@@ -29,6 +29,12 @@ See Tactility ADR 0010.
 - Never make checkable widgets (switches, checkable buttons) direct input group members: LVGL toggles them on arrow keys. Grid navigation forwards only Enter to them.
 - Move the focus automatically to where the user is likely to go next. E.g. in a form with only selection buttons (pills), focus the Next, Submit or OK button once a selection is made.
 
+- `lvgl_grid_navigation_add()` is declared in `lvgl/grid_navigation.h`, which `<lvgl/lvgl.h>` doesn't include. Call it after the container's children exist: the container takes their place in the focus group.
+
+## Symbols
+
+- The LVGL of SDK 0.9.0 has no magnifier symbol (`LV_SYMBOL_SEARCH`). Check `lv_symbol_def.h` in the SDK before using a symbol, and use a short text label when none fits.
+
 ## Headers with a close button
 
 Apps that replace the toolbar with a custom header (close button, tabs, actions) must make every group of the header reachable with the arrow keys:
