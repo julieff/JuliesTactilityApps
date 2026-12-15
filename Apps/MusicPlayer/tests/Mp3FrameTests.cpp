@@ -95,4 +95,33 @@ int main() {
     assert(warmupCount == MP3_WARMUP_FRAMES);
     assert(offset == savedTarget);
     fclose(file);
+
+    // 128 kbps 44.1 kHz stereo: 100 frames of 417 bytes are 100 * 1152 / 44100 = 2.61 s, rounded to 3 s.
+    file = tmpfile();
+    assert(file != nullptr);
+    for (int i = 0; i < 100; i++) {
+        std::vector<uint8_t> cbrFrame(417);
+        memcpy(cbrFrame.data(), mpeg1, sizeof(mpeg1));
+        assert(fwrite(cbrFrame.data(), 1, cbrFrame.size(), file) == cbrFrame.size());
+    }
+    assert(mp3DurationSeconds(file, buffer) == 3);
+    fclose(file);
+
+    // Info header reporting 1000 frames: 1000 * 1152 / 44100 = 26.1 s, rounded to 26 s.
+    file = tmpfile();
+    assert(file != nullptr);
+    std::vector<uint8_t> infoFrame(417);
+    memcpy(infoFrame.data(), mpeg1, sizeof(mpeg1));
+    memcpy(infoFrame.data() + 36, "Info", 4);
+    infoFrame[43] = 1;
+    infoFrame[46] = 0x03;
+    infoFrame[47] = 0xe8;
+    assert(fwrite(infoFrame.data(), 1, infoFrame.size(), file) == infoFrame.size());
+    assert(mp3DurationSeconds(file, buffer) == 26);
+    fclose(file);
+
+    file = tmpfile();
+    assert(file != nullptr);
+    assert(mp3DurationSeconds(file, buffer) == 0);
+    fclose(file);
 }

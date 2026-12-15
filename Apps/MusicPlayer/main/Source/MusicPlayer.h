@@ -15,6 +15,8 @@
 #include <lvgl/lvgl.h>
 #include <lvgl_window_manager/window_manager.h>
 
+#include "TrackOrder.h"
+
 constexpr auto* MUSIC_PLAYER_TAG = "MusicPlayer";
 
 struct MusicTrack {
@@ -77,6 +79,7 @@ struct MusicPlayerContext {
     std::mutex tracksMutex;
     std::vector<MusicTrack> tracks;
     std::vector<MusicTrack> playbackQueue;
+    TrackOrder shuffleOrder;
     std::vector<MusicBrowserEntry> browserEntries;
     int32_t selectedTrackIndex = -1;
 
@@ -88,6 +91,8 @@ struct MusicPlayerContext {
     bool startPending = false;
     int32_t requestedTrackIndex = -1;
     std::atomic<bool> stopRequested{false};
+    std::atomic<bool> shuffleEnabled{false};
+    std::atomic<RepeatMode> repeatMode{RepeatMode::Off};
     std::atomic<bool> pauseRequested{false};
     std::atomic<bool> shutdown{false};
     std::atomic<MusicPlaybackState> playbackState{MusicPlaybackState::Idle};
@@ -122,6 +127,9 @@ struct MusicPlayerContext {
     lv_obj_t* progressBar = nullptr;
     lv_obj_t* progressLabel = nullptr;
     lv_obj_t* playButtonLabel = nullptr;
+    lv_obj_t* shuffleButton = nullptr;
+    lv_obj_t* repeatButton = nullptr;
+    lv_obj_t* repeatLabel = nullptr;
     lv_timer_t* refreshTimer = nullptr;
 };
 
@@ -139,3 +147,4 @@ void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex);
 void musicPlayerRequestStartWithQueue(MusicPlayerContext* context, std::vector<MusicTrack> queue, int32_t trackIndex);
 void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackIndex);
 void musicPlayerRequestStop(MusicPlayerContext* context);
+int32_t musicPlayerNextIndex(MusicPlayerContext* context, int32_t current, bool forward, bool automatic);

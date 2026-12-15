@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "Keys.h"
+extern "C" {
+#include "monocypher-ed25519.h"
+}
+#include <cassert>
+#include <cstdio>
+
+using namespace ssh_app;
+
+int main() {
+    {
+        Buffer out;
+        base64Encode(reinterpret_cast<const uint8_t*>("foobar"), 6, out);
+        assert(out.size() == 8 && memcmp(out.data(), "Zm9vYmFy", 8) == 0);
+        out.clear();
+        base64Encode(reinterpret_cast<const uint8_t*>("fo"), 2, out);
+        assert(out.size() == 4 && memcmp(out.data(), "Zm8=", 4) == 0);
+        out.clear();
+        assert(base64Decode("Zm9v\nYmE=", 9, out));
+        assert(out.size() == 5 && memcmp(out.data(), "fooba", 5) == 0);
+        out.clear();
+        assert(!base64Decode("Zm9v!", 5, out));
+    }
+    KeyPair key {};
+    uint8_t seed[32];
+    for (int i = 0; i < 32; i++) seed[i] = static_cast<uint8_t>(i + 1);
+    crypto_ed25519_key_pair(key.secretKey, key.publicKey, seed);
+    {
+        Buffer blob;
+        publicKeyBlob(key.publicKey, blob);
+        assert(blob.size() == 4 + 11 + 4 + 32);
+        assert(memcmp(blob.data() + 4, "ssh-ed25519", 11) == 0);
+        assert(memcmp(blob.data() + 19, key.publicKey, 32) == 0);
+        char print[64];
+        fingerprint(blob.data(), blob.size(), print);
+        assert(strlen(print) == 7 + 43 && strncmp(print, "SHA256:", 7) == 0);
+    }
+    {
+        Buffer line;
+        publicKeyLine(key.publicKey, "tactility", line);
+        assert(memcmp(line.data(), "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI", 37) == 0);
+        assert(memcmp(line.data() + line.size() - 11, " tactility\n", 11) == 0);
+    }
+    Buffer file;
+    encodePrivateKey(key, "tactility", 0x12345678, file);
+    {
+        KeyPair parsed {};
+        auto* text = reinterpret_cast<const char*>(file.data());
+        assert(parsePrivateKey(text, file.size(), parsed) == KeyParseResult::Ok);
+        assert(memcmp(parsed.secretKey, key.secretKey, 64) == 0);
+        assert(memcmp(parsed.publicKey, key.publicKey, 32) == 0);
+        assert(parsePrivateKey(text, file.size() / 2, parsed) == KeyParseResult::Invalid);
+        assert(parsePrivateKey("garbage", 7, parsed) == KeyParseResult::Invalid);
+    }
+    {
+        // Header of a key with cipher aes256-ctr and kdf bcrypt
+        Buffer raw, armored;
+        const char header[] = "openssh-key-v1\0\0\0\0\x0a" "aes256-ctr\0\0\0\x06" "bcrypt";
+        raw.append(header, sizeof(header) - 1);
+        const char* begin = "-----BEGIN OPENSSH PRIVATE KEY-----\n";
+        const char* end = "\n-----END OPENSSH PRIVATE KEY-----\n";
+        armored.append(begin, strlen(begin));
+        base64Encode(raw.data(), raw.size(), armored);
+        armored.append(end, strlen(end));
+        KeyPair parsed {};
+        assert(parsePrivateKey(reinterpret_cast<const char*>(armored.data()), armored.size(), parsed) == KeyParseResult::Encrypted);
+    }
+    {
+        const char* rsa = "-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n";
+        KeyPair parsed {};
+        assert(parsePrivateKey(rsa, strlen(rsa), parsed) == KeyParseResult::Unsupported);
+    }
+    puts("KeysTests passed");
+}
