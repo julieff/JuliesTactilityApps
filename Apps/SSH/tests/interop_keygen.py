@@ -63,4 +63,50 @@ r = run(["-y", "-f", locked])
 check("-y explains a passphrase-protected key", r.returncode != 0 and b"passphrase" in r.stderr, r)
 r = run(["-y", "-f", os.path.join(tmp, "missing")])
 check("-y reports a missing file", r.returncode != 0 and r.stderr != b"", r)
+
+def contents(directory):
+    return {n: open(os.path.join(directory, n), "rb").read() for n in os.listdir(directory)}
+
+def fresh(name):
+    directory = os.path.join(tmp, name)
+    os.makedirs(directory)
+    return directory, os.path.join(directory, "key")
+
+directory, path = fresh("neighbours")
+for suffix in (".tmp", ".old"):
+    open(path + suffix, "wb").write(b"mine" + suffix.encode())
+r = run(["-f", path])
+check("creating a key leaves key.tmp and key.old alone", r.returncode == 0 and contents(directory).get("key.tmp") == b"mine.tmp" and contents(directory).get("key.old") == b"mine.old", contents(directory))
+r = run(["-f", path], stdin=b"y\r")
+check("replacing a key leaves key.tmp and key.old alone", r.returncode == 0 and contents(directory).get("key.tmp") == b"mine.tmp" and contents(directory).get("key.old") == b"mine.old", contents(directory))
+
+directory, path = fresh("target-is-directory")
+os.makedirs(path)
+r = run(["-f", path], stdin=b"y\r")
+check("a directory is not replaced by a key", r.returncode != 0 and os.path.isdir(path) and os.listdir(directory) == ["key"] and os.listdir(path) == [], (r, os.listdir(directory)))
+
+shim = os.path.join(tmp, "fat_rename.so")
+subprocess.run(["gcc", "-shared", "-fPIC", os.path.join(os.path.dirname(os.path.abspath(__file__)), "host", "fat_rename.c"), "-o", shim], check=True)
+fat = {**env, "LD_PRELOAD": shim, "ASAN_OPTIONS": "verify_asan_link_order=0"}
+def run_fat(path, extra={}):
+    return subprocess.run([binary, "-f", path], input=b"y\r", env={**fat, **extra}, capture_output=True, timeout=20)
+
+directory, path = fresh("fat")
+run(["-f", path])
+before = open(path, "rb").read()
+r = run_fat(path)
+check("FAT: a key is replaced", r.returncode == 0 and open(path, "rb").read() != before, r)
+check("FAT: nothing else is left behind", sorted(os.listdir(directory)) == ["key", "key.pub"], os.listdir(directory))
+check("FAT: the replaced key is only readable by its owner", mode(path) == 0o600)
+
+original = open(path, "rb").read()
+r = run_fat(path, {"FAT_RENAME_FAIL_AFTER_FIRST": "1"})
+left = {n: data for n, data in contents(directory).items() if n != "key.pub"}
+check("FAT: a failed restore is reported", r.returncode != 0, r)
+check("FAT: a failed restore keeps the previous key in a backup", list(left.values()) == [original] and "key" not in left, left)
+backup = next((os.path.join(directory, n) for n, data in left.items() if data == original), "")
+check("FAT: a failed restore names the backup", backup != "" and backup.encode() in r.stderr, (backup, r.stderr))
+run(["-f", path])
+r = run_fat(path)
+check("FAT: later replacements leave the backup alone", r.returncode == 0 and os.path.isfile(backup) and open(backup, "rb").read() == original, contents(directory))
 sys.exit(bool(failures))

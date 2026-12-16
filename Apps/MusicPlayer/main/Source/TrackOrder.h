@@ -6,10 +6,17 @@
 #include <utility>
 #include <vector>
 
+#if __has_include(<tactility/std/vector.hpp>)
+#include <tactility/std/vector.hpp>
+using TrackIndexVector = tt::std::vector<int32_t>;
+#else
+using TrackIndexVector = std::vector<int32_t>;
+#endif
+
 enum class RepeatMode : uint8_t { Off, All, One };
 
 struct TrackOrder {
-    std::vector<int32_t> order;
+    TrackIndexVector order;
     size_t cursor = 0;
     uint32_t seed = 1;
 

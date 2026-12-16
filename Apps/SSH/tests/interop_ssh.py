@@ -138,7 +138,9 @@ try:
     r.expect(b"(yes/no)? ")
     r.type(b"y\r")
     check("the password is asked for when keyboard-interactive keeps failing", r.expect(b"password: "), r.output)
-    if b"password: " in r.output:
+    denied, asked = r.output.find(b"Permission denied"), r.output.find(b"password: ")
+    check("keyboard-interactive is tried and refused before that", 0 <= denied < asked, r.output)
+    if asked >= 0:
         r.type(PASSWORD)
     check("password login after failed keyboard-interactive", r.wait() == 0 and b"fallback-ok" in r.output, r.output)
 

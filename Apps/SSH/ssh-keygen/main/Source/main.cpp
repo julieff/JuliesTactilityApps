@@ -81,8 +81,10 @@ int generate(const char* path) {
         fputs("ssh-keygen: out of memory\n", stderr);
         return 1;
     }
-    if (!writePrivateFile(path, privateFile) || !writeFile(publicPath, publicFile)) {
+    char stranded[PATH_SIZE];
+    if (!writePrivateFile(path, privateFile, stranded) || !writeFile(publicPath, publicFile)) {
         fprintf(stderr, "ssh-keygen: cannot write %s\n", path);
+        if (stranded[0] != '\0') fprintf(stderr, "ssh-keygen: the previous key was moved to %s\n", stranded);
         return 1;
     }
     printf("Created %s\n", path);

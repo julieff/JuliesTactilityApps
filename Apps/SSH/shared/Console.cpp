@@ -44,16 +44,14 @@ bool readLine(const char* prompt, bool echo, char* out, size_t outSize) {
             } while (used > 0 && (out[used] & 0xc0) == 0x80);
             if (echo) fputs("\b \b", stdout);
         } else if (static_cast<unsigned char>(c) >= 0x20) {
-            if (excess == 0 && used + 1 < outSize) {
+            // A character is only taken when all of its bytes fit, so no part of it is echoed
+            const auto byte = static_cast<unsigned char>(c);
+            const size_t needed = continuation || byte < 0xc0 ? 1 : byte < 0xe0 ? 2 : byte < 0xf0 ? 3 : 4;
+            if (excess == 0 && used + needed < outSize) {
                 out[used++] = c;
                 if (echo) fputc(c, stdout);
-            } else if (!continuation) {
+            } else if (!continuation || excess == 0) {
                 excess++;
-            } else if (excess == 0) {
-                // The start of this character fit and the rest doesn't
-                while (used > 0 && (out[used - 1] & 0xc0) == 0x80) used--;
-                if (used > 0) used--;
-                excess = 1;
             }
         }
         fflush(stdout);

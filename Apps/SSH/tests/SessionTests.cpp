@@ -7,7 +7,7 @@
 using namespace ssh_app;
 
 // Stand-ins for the connection: what the channel sends is recorded
-static std::vector<std::string> sent;
+static std::vector<std::string>* sent = nullptr;
 static constexpr uint32_t INITIAL_WINDOW = 1;
 
 namespace ssh_app {
@@ -26,7 +26,7 @@ bool Transport::send(const Buffer& payload) {
         reader.u32();
         size_t size;
         const uint8_t* data = reader.string(&size);
-        sent.emplace_back(reinterpret_cast<const char*>(data), size);
+        sent->emplace_back(reinterpret_cast<const char*>(data), size);
     }
     return true;
 }
@@ -44,6 +44,8 @@ bool Transport::receive(Buffer& payload, uint32_t) {
 }
 
 int main() {
+    std::vector<std::string> recorded;
+    sent = &recorded;
     int fds[2];
     assert(pipe(fds) == 0);
     assert(dup2(fds[0], STDIN_FILENO) == STDIN_FILENO);
@@ -59,9 +61,9 @@ int main() {
 
     // A held "~" and the byte after it are two bytes, one more than the window allows
     type(channel, "~");
-    assert(sent.empty() && channel.wantsInput());
+    assert(recorded.empty() && channel.wantsInput());
     type(channel, "x");
-    assert(sent == std::vector<std::string>({"~"}));
+    assert(recorded == std::vector<std::string>({"~"}));
     assert(!channel.wantsInput());
 
     Buffer adjust;
@@ -69,7 +71,7 @@ int main() {
     putU32(adjust, 0);
     putU32(adjust, 5);
     assert(channel.handle(adjust));
-    assert(sent == std::vector<std::string>({"~", "x"}));
+    assert(recorded == std::vector<std::string>({"~", "x"}));
     assert(channel.wantsInput());
 
     puts("SessionTests passed");

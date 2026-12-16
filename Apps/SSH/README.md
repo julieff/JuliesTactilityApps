@@ -49,6 +49,7 @@ Any OpenSSH server from 6.5 (2014) on supports these, unless its configuration t
 - No RSA or ECDSA keys, no scp or sftp, no port forwarding, no agent, no `~/.ssh/config`.
 - IPv4 only.
 - Passphrase-protected keys are not supported.
+- On FAT storage, `ssh-keygen` replaces a key in two steps. If it is interrupted between them, the previous key is next to the key file as `<name>.old-<random>`.
 - **Private keys are stored unencrypted.** Anyone who can read the device's storage or SD card can use them. Use a key that is only for this device.
 - The remote terminal size is set when the session starts and doesn't follow later resizes.
 - The protocol code is written for this app and has not had a security audit. It is tested against OpenSSH, which shows that it works, not that it is free of vulnerabilities.
@@ -74,7 +75,7 @@ python3 -B tests/interop_keygen.py  # ssh-keygen against OpenSSH's ssh-keygen
 python3 -B tests/interop_ssh.py     # ssh against OpenSSH's sshd (needs Docker)
 ```
 
-The interop tests compile the real sources for the host, with stand-ins for the two SDK headers in `tests/host/`.
+The interop tests compile the real sources for the host, with stand-ins for the two SDK headers in `tests/host/`. `tests/host/fat_rename.c` is preloaded by `interop_keygen.py`, so that `rename()` behaves as it does on FAT.
 
 ## Third-party code
 
