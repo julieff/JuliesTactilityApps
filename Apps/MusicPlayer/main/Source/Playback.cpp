@@ -486,6 +486,7 @@ void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex) {
         std::lock_guard lock(context->tracksMutex);
         if (trackIndex < 0 || static_cast<size_t>(trackIndex) >= context->tracks.size()) return;
         context->playbackQueue = context->tracks;
+        context->shuffleOrder.reset();
     }
     musicPlayerRequestQueueStart(context, trackIndex);
 }
@@ -495,6 +496,7 @@ void musicPlayerRequestStartWithQueue(MusicPlayerContext* context, std::vector<M
     {
         std::lock_guard lock(context->tracksMutex);
         context->playbackQueue = std::move(queue);
+        context->shuffleOrder.reset();
     }
     musicPlayerRequestQueueStart(context, trackIndex);
 }
@@ -511,6 +513,13 @@ void musicPlayerRequestQueueStart(MusicPlayerContext* context, int32_t trackInde
     }
     context->pauseRequested.store(false);
     context->stopRequested.store(true);
+}
+
+int32_t musicPlayerNextIndex(MusicPlayerContext* context, int32_t current, bool forward, bool automatic) {
+    std::lock_guard lock(context->tracksMutex);
+    if (context->shuffleOrder.seed == 1) context->shuffleOrder.seed = xTaskGetTickCount() | 1;
+    return nextTrackIndex(context->shuffleOrder, context->playbackQueue.size(), current, forward, automatic,
+                          context->shuffleEnabled.load(), context->repeatMode.load());
 }
 
 void musicPlayerRequestStop(MusicPlayerContext* context) {
@@ -553,11 +562,7 @@ void musicPlayerTaskEntry(void* param) {
             context->currentTimeSeconds.store(0);
         }
         if (finishedNormally && !context->stopRequested.load() && !context->shutdown.load()) {
-            int32_t nextIndex = -1;
-            {
-                std::lock_guard lock(context->tracksMutex);
-                if (static_cast<size_t>(requestedIndex + 1) < context->playbackQueue.size()) nextIndex = requestedIndex + 1;
-            }
+            const int32_t nextIndex = musicPlayerNextIndex(context, requestedIndex, true, true);
             if (nextIndex >= 0) musicPlayerRequestQueueStart(context, nextIndex);
             else setStatus(context, "Finished");
         } else if (context->stopRequested.load() && !context->shutdown.load()) {

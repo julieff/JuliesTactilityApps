@@ -1,4 +1,5 @@
 #include "MusicPlayer.h"
+#include "Mp3Frame.h"
 
 #include <tactility/log.h>
 
@@ -250,6 +251,10 @@ void readTrackMetadata(MusicTrack& track) {
     }
     readId3v2(file, track);
     readId3v1(file, track);
+    if (track.durationSeconds == 0) {
+        std::array<uint8_t, MAX_MP3_FRAME_SIZE> buffer {};
+        track.durationSeconds = mp3DurationSeconds(file, buffer);
+    }
     fclose(file);
 
     if (track.title.empty()) {

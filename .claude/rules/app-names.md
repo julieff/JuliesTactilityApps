@@ -38,4 +38,4 @@ A launcher tile cuts off long names. A name should be as short as possible while
 - At most 32 UTF-8 bytes (a firmware limit, an error when exceeded).
 - When the translation can't be short, leave it out: the English name is shown instead. "Bluetooth-Neigungsmaus" for Air Mouse is too long.
 - Don't translate brand and game names (Doom, Snake in German, 2048).
-- Bump `version.code` and `version.name` of an app whose manifest changes.
+- Bump `version.code` and `version.name` of an app whose manifest changes, following `key-conventions.md`.
