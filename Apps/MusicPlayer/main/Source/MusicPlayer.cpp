@@ -5,6 +5,7 @@
 #include <app/start.h>
 
 #include <lvgl/fonts.h>
+#include <lvgl/grid_navigation.h>
 #include <lvgl/theme.h>
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/text_button.h>
@@ -130,6 +131,10 @@ void onOutputChanged(lv_event_t* event) {
         }
     }
     setVolumeSliderFromDevice(context);
+}
+
+void onStopPressed(lv_event_t* event) {
+    musicPlayerRequestStop(static_cast<MusicPlayerContext*>(lv_event_get_user_data(event)));
 }
 
 void onVolumeChanged(lv_event_t* event) {
@@ -401,13 +406,51 @@ void selectAndPlay(MusicPlayerContext* context, int32_t index) {
     musicPlayerRequestStart(context, index);
 }
 
+bool isPlayIconPaused(const MusicPlayerContext* context, MusicPlaybackState state) {
+    return !(state == MusicPlaybackState::Playing || state == MusicPlaybackState::Opening) ||
+           context->pauseRequested.load();
+}
+
+void updatePlayIcons(MusicPlayerContext* context, MusicPlaybackState state) {
+    const char* symbol = isPlayIconPaused(context, state) ? LV_SYMBOL_PLAY : LV_SYMBOL_PAUSE;
+    if (context->playButtonLabel != nullptr) lv_label_set_text(context->playButtonLabel, symbol);
+    if (context->miniPlayButtonLabel != nullptr) lv_label_set_text(context->miniPlayButtonLabel, symbol);
+}
+
+void updateModeButtons(MusicPlayerContext* context) {
+    if (context->shuffleButton != nullptr) {
+        lv_obj_set_state(context->shuffleButton, LV_STATE_CHECKED, context->shuffleEnabled.load());
+    }
+    if (context->repeatButton != nullptr) {
+        const RepeatMode mode = context->repeatMode.load();
+        lv_obj_set_state(context->repeatButton, LV_STATE_CHECKED, mode != RepeatMode::Off);
+        lv_label_set_text(context->repeatLabel, mode == RepeatMode::One ? LV_SYMBOL_LOOP " 1" : LV_SYMBOL_LOOP);
+    }
+}
+
+void onShufflePressed(lv_event_t* event) {
+    auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
+    context->shuffleEnabled.store(!context->shuffleEnabled.load());
+    updateModeButtons(context);
+}
+
+void onRepeatPressed(lv_event_t* event) {
+    auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
+    const RepeatMode mode = context->repeatMode.load();
+    context->repeatMode.store(mode == RepeatMode::Off ? RepeatMode::All
+                              : mode == RepeatMode::All ? RepeatMode::One : RepeatMode::Off);
+    updateModeButtons(context);
+}
+
 void onPlayPressed(lv_event_t* event) {
     auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
     const MusicPlaybackState state = context->playbackState.load();
     if (state == MusicPlaybackState::Playing || state == MusicPlaybackState::Opening) {
         context->pauseRequested.store(true);
+        updatePlayIcons(context, state);
     } else if (state == MusicPlaybackState::Paused) {
         context->pauseRequested.store(false);
+        updatePlayIcons(context, state);
     } else {
         const int32_t currentTrack = context->currentTrackIndex.load();
         if (currentTrack >= 0 && static_cast<size_t>(currentTrack) < getPlaybackQueueCount(context)) {
@@ -418,17 +461,12 @@ void onPlayPressed(lv_event_t* event) {
     }
 }
 
-void onStopPressed(lv_event_t* event) {
-    musicPlayerRequestStop(static_cast<MusicPlayerContext*>(lv_event_get_user_data(event)));
-}
-
 void onPreviousPressed(lv_event_t* event) {
     auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
     const int32_t current = context->currentTrackIndex.load();
     const size_t queueCount = getPlaybackQueueCount(context);
     if (current >= 0 && queueCount > 0) {
-        musicPlayerRequestQueueStart(context, (current + static_cast<int32_t>(queueCount) - 1) %
-                                                 static_cast<int32_t>(queueCount));
+        musicPlayerRequestQueueStart(context, musicPlayerNextIndex(context, current, false, false));
         return;
     }
     const int32_t selected = getSelectedTrackIndex(context);
@@ -442,7 +480,7 @@ void onNextPressed(lv_event_t* event) {
     const int32_t current = context->currentTrackIndex.load();
     const size_t queueCount = getPlaybackQueueCount(context);
     if (current >= 0 && queueCount > 0) {
-        musicPlayerRequestQueueStart(context, (current + 1) % static_cast<int32_t>(queueCount));
+        musicPlayerRequestQueueStart(context, musicPlayerNextIndex(context, current, true, false));
         return;
     }
     const int32_t selected = getSelectedTrackIndex(context);
@@ -538,6 +576,10 @@ void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coo
     lv_obj_set_state(context->outputDropdown, LV_STATE_DISABLED, outputOptions.empty());
     lv_obj_add_event_cb(context->outputDropdown, onOutputChanged, LV_EVENT_VALUE_CHANGED, context);
 
+    context->stopButton = lv_button_create(outputCard);
+    setButtonText(context->stopButton, LV_SYMBOL_STOP " Stop playback");
+    lv_obj_add_event_cb(context->stopButton, onStopPressed, LV_EVENT_CLICKED, context);
+
     auto* volumeRow = createRow(outputCard);
     auto* volumeTitle = lv_label_create(volumeRow);
     lv_label_set_text(volumeTitle, "Volume");
@@ -567,6 +609,7 @@ void createMiniPlayer(lv_obj_t* parent, MusicPlayerContext* context) {
     lv_obj_set_style_bg_color(miniPlayer, lv_color_make(25, 100, 190), LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(miniPlayer, LV_OPA_COVER, LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(miniPlayer, 0, LV_STATE_DEFAULT);
+    lv_obj_set_scrollable(miniPlayer, false);
     lv_obj_add_flag(miniPlayer, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(miniPlayer, onMiniPlayerClicked, LV_EVENT_CLICKED, context);
 
@@ -576,6 +619,7 @@ void createMiniPlayer(lv_obj_t* parent, MusicPlayerContext* context) {
     lv_obj_set_height(metadata, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(metadata, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scrollable(metadata, false);
+    lv_obj_remove_flag(metadata, LV_OBJ_FLAG_CLICKABLE);
     context->miniTitleLabel = lv_label_create(metadata);
     lv_obj_set_width(context->miniTitleLabel, LV_PCT(100));
     lv_label_set_long_mode(context->miniTitleLabel, LV_LABEL_LONG_MODE_DOTS);
@@ -703,21 +747,38 @@ void createWidgetsImpl(lv_obj_t* parent, MusicPlayerContext* context) {
     lv_obj_set_width(context->playbackStatusLabel, LV_PCT(100));
 
     auto* controls = createRow(playerCard);
+    lv_obj_set_flex_align(controls, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     auto* previousButton = lv_button_create(controls);
+    lv_obj_set_size(previousButton, LV_DPX(52), LV_DPX(44));
     setButtonText(previousButton, LV_SYMBOL_PREV);
     lv_obj_add_event_cb(previousButton, onPreviousPressed, LV_EVENT_CLICKED, context);
     auto* playButton = lv_button_create(controls);
+    lv_obj_set_size(playButton, LV_DPX(52), LV_DPX(44));
     context->playButtonLabel = lv_label_create(playButton);
     lv_label_set_text(context->playButtonLabel, LV_SYMBOL_PLAY);
     lv_obj_center(context->playButtonLabel);
     lv_obj_add_event_cb(playButton, onPlayPressed, LV_EVENT_CLICKED, context);
-    auto* stopButton = lv_button_create(controls);
-    setButtonText(stopButton, LV_SYMBOL_STOP);
-    lv_obj_add_event_cb(stopButton, onStopPressed, LV_EVENT_CLICKED, context);
     auto* nextButton = lv_button_create(controls);
+    lv_obj_set_size(nextButton, LV_DPX(52), LV_DPX(44));
     setButtonText(nextButton, LV_SYMBOL_NEXT);
     lv_obj_add_event_cb(nextButton, onNextPressed, LV_EVENT_CLICKED, context);
+    lvgl_grid_navigation_add(controls);
 
+    auto* modes = createRow(playerCard);
+    lv_obj_set_flex_align(modes, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    context->shuffleButton = lv_button_create(modes);
+    lv_obj_set_size(context->shuffleButton, LV_DPX(38), LV_DPX(32));
+    setButtonText(context->shuffleButton, LV_SYMBOL_SHUFFLE);
+    lv_obj_add_event_cb(context->shuffleButton, onShufflePressed, LV_EVENT_CLICKED, context);
+    context->repeatButton = lv_button_create(modes);
+    lv_obj_set_size(context->repeatButton, LV_DPX(38), LV_DPX(32));
+    context->repeatLabel = lv_label_create(context->repeatButton);
+    lv_obj_center(context->repeatLabel);
+    lv_obj_add_event_cb(context->repeatButton, onRepeatPressed, LV_EVENT_CLICKED, context);
+    lvgl_grid_navigation_add(modes);
+    updateModeButtons(context);
+
+    updatePlayIcons(context, context->playbackState.load());
     updateTrackInfo(context);
     setVolumeSliderFromDevice(context);
 }
@@ -739,20 +800,7 @@ void onRefreshTimer(lv_timer_t* timer) {
     const MusicPlaybackState state = context->playbackState.load();
     updateTrackInfo(context);
 
-    if (context->playButtonLabel != nullptr) {
-        if (state == MusicPlaybackState::Playing || state == MusicPlaybackState::Opening) {
-            lv_label_set_text(context->playButtonLabel, LV_SYMBOL_PAUSE);
-        } else {
-            lv_label_set_text(context->playButtonLabel, LV_SYMBOL_PLAY);
-        }
-    }
-    if (context->miniPlayButtonLabel != nullptr) {
-        if (state == MusicPlaybackState::Playing || state == MusicPlaybackState::Opening) {
-            lv_label_set_text(context->miniPlayButtonLabel, LV_SYMBOL_PAUSE);
-        } else {
-            lv_label_set_text(context->miniPlayButtonLabel, LV_SYMBOL_PLAY);
-        }
-    }
+    updatePlayIcons(context, state);
 
     const uint32_t current = context->currentTimeSeconds.load();
     const uint32_t total = context->totalTimeSeconds.load();
@@ -789,9 +837,12 @@ void onRefreshTimer(lv_timer_t* timer) {
         }
         lv_label_set_text(context->playbackStatusLabel, status.c_str());
     }
+    const bool active = state == MusicPlaybackState::Opening || state == MusicPlaybackState::Playing ||
+                        state == MusicPlaybackState::Paused;
+    if (context->stopButton != nullptr) {
+        lv_obj_set_state(context->stopButton, LV_STATE_DISABLED, !active);
+    }
     if (context->outputDropdown != nullptr) {
-        const bool active = state == MusicPlaybackState::Opening || state == MusicPlaybackState::Playing ||
-                            state == MusicPlaybackState::Paused;
         bool noOutput = false;
         {
             std::lock_guard lock(context->outputMutex);
@@ -808,6 +859,7 @@ void clearWidgetPointers(MusicPlayerContext* context) {
     context->miniArtistLabel = nullptr;
     context->miniPlayButtonLabel = nullptr;
     context->outputDropdown = nullptr;
+    context->stopButton = nullptr;
     context->volumeSlider = nullptr;
     context->volumeLabel = nullptr;
     context->trackTitleLabel = nullptr;
@@ -817,6 +869,9 @@ void clearWidgetPointers(MusicPlayerContext* context) {
     context->progressBar = nullptr;
     context->progressLabel = nullptr;
     context->playButtonLabel = nullptr;
+    context->shuffleButton = nullptr;
+    context->repeatButton = nullptr;
+    context->repeatLabel = nullptr;
 }
 
 } // namespace
