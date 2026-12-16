@@ -2,6 +2,7 @@
 #include "KnownHosts.h"
 #include "Keys.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
 
@@ -29,7 +30,7 @@ bool hostId(const char* host, uint16_t port, char* out, size_t outSize) {
 
 HostStatus checkHost(const char* path, const char* id, const uint8_t* keyBlob, size_t size) {
     struct stat info;
-    if (stat(path, &info) != 0) return HostStatus::Unknown;
+    if (stat(path, &info) != 0) return errno == ENOENT ? HostStatus::Unknown : HostStatus::Unreadable;
     if (!S_ISREG(info.st_mode)) return HostStatus::Unreadable;
 
     Buffer expected;
@@ -57,9 +58,13 @@ HostStatus checkHost(const char* path, const char* id, const uint8_t* keyBlob, s
 bool addHost(const char* path, const char* id, const uint8_t* keyBlob, size_t size) {
     Buffer line;
     if (!formatLine(id, keyBlob, size, line)) return false;
-    FILE* file = fopen(path, "a");
+    FILE* file = fopen(path, "a+");
     if (file == nullptr) return false;
-    bool written = fprintf(file, "%s\n", reinterpret_cast<const char*>(line.data())) > 0;
+    const char* separator = "";
+    if (fseek(file, -1, SEEK_END) == 0 && fgetc(file) != '\n') separator = "\n";
+    // A write may not follow a read without a seek in between
+    fseek(file, 0, SEEK_END);
+    bool written = fprintf(file, "%s%s\n", separator, reinterpret_cast<const char*>(line.data())) > 0;
     written = fclose(file) == 0 && written;
     return written;
 }

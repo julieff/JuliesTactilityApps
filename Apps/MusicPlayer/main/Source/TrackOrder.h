@@ -13,6 +13,11 @@ struct TrackOrder {
     size_t cursor = 0;
     uint32_t seed = 1;
 
+    void reset() {
+        order.clear();
+        cursor = 0;
+    }
+
     uint32_t random() {
         seed ^= seed << 13;
         seed ^= seed >> 17;

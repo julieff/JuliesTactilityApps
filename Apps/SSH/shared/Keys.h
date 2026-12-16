@@ -17,8 +17,8 @@ bool base64Decode(const char* text, size_t size, Buffer& out);
 
 /** The "ssh-ed25519" public key blob */
 void publicKeyBlob(const uint8_t publicKey[32], Buffer& out);
-/** "ssh-ed25519 <base64> <comment>\n" */
-void publicKeyLine(const uint8_t publicKey[32], const char* comment, Buffer& out);
+/** "ssh-ed25519 <base64> <comment>\n". @return false when out of memory */
+bool publicKeyLine(const uint8_t publicKey[32], const char* comment, Buffer& out);
 /** "SHA256:<unpadded base64>" of a key blob, NUL-terminated. @param out at least 52 bytes */
 void fingerprint(const uint8_t* blob, size_t size, char* out);
 

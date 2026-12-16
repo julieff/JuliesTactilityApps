@@ -37,6 +37,22 @@ int main() {
     // A file that exists but can't be read as one must not count as "no known hosts"
     assert(checkHost("/tmp", "nas.local", a.data(), a.size()) == HostStatus::Unreadable);
 
+    // A last line without a line ending stays a record of its own
+    FILE* file = fopen(path, "r+");
+    assert(file != nullptr);
+    assert(fseek(file, 0, SEEK_END) == 0);
+    const long end = ftell(file);
+    fclose(file);
+    assert(truncate(path, end - 1) == 0);
+    assert(addHost(path, "third", a.data(), a.size()));
+    assert(checkHost(path, "other", b.data(), b.size()) == HostStatus::Known);
+    assert(checkHost(path, "third", a.data(), a.size()) == HostStatus::Known);
+
+    // stat() fails with ENOTDIR here
+    char below[64];
+    snprintf(below, sizeof(below), "%s/known_hosts", path);
+    assert(checkHost(below, "nas.local", a.data(), a.size()) == HostStatus::Unreadable);
+
     remove(path);
     puts("KnownHostsTests passed");
 }

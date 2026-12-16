@@ -3,6 +3,7 @@
 #include "Wire.h"
 
 extern "C" {
+#include "monocypher-ed25519.h"
 #include "sha256.h"
 }
 
@@ -24,20 +25,22 @@ size_t find(const char* text, size_t size, const char* needle) {
     return size;
 }
 
+void encodeGroup(const uint8_t* data, size_t count, char out[4]) {
+    uint32_t group = static_cast<uint32_t>(data[0]) << 16;
+    if (count > 1) group |= static_cast<uint32_t>(data[1]) << 8;
+    if (count > 2) group |= data[2];
+    out[0] = ALPHABET[(group >> 18) & 63];
+    out[1] = ALPHABET[(group >> 12) & 63];
+    out[2] = count > 1 ? ALPHABET[(group >> 6) & 63] : '=';
+    out[3] = count > 2 ? ALPHABET[group & 63] : '=';
+}
+
 }
 
 void base64Encode(const uint8_t* data, size_t size, Buffer& out) {
     for (size_t i = 0; i < size; i += 3) {
-        const size_t count = size - i < 3 ? size - i : 3;
-        uint32_t group = static_cast<uint32_t>(data[i]) << 16;
-        if (count > 1) group |= static_cast<uint32_t>(data[i + 1]) << 8;
-        if (count > 2) group |= data[i + 2];
-        char chars[4] = {
-            ALPHABET[(group >> 18) & 63],
-            ALPHABET[(group >> 12) & 63],
-            count > 1 ? ALPHABET[(group >> 6) & 63] : '=',
-            count > 2 ? ALPHABET[group & 63] : '='
-        };
+        char chars[4];
+        encodeGroup(data + i, size - i < 3 ? size - i : 3, chars);
         out.append(chars, 4);
     }
 }
@@ -45,16 +48,18 @@ void base64Encode(const uint8_t* data, size_t size, Buffer& out) {
 bool base64Decode(const char* text, size_t size, Buffer& out) {
     uint32_t group = 0;
     int bits = 0;
-    bool padded = false;
+    size_t digits = 0;
+    size_t padding = 0;
     for (size_t i = 0; i < size; i++) {
         const char c = text[i];
         if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
         if (c == '=') {
-            padded = true;
+            padding++;
             continue;
         }
         const char* position = c != '\0' ? strchr(ALPHABET, c) : nullptr;
-        if (position == nullptr || padded) return false;
+        if (position == nullptr || padding > 0) return false;
+        digits++;
         group = (group << 6) | static_cast<uint32_t>(position - ALPHABET);
         bits += 6;
         if (bits >= 8) {
@@ -63,6 +68,7 @@ bool base64Decode(const char* text, size_t size, Buffer& out) {
             out.append(&value, 1);
         }
     }
+    if (digits % 4 == 1 || padding > 2 || (digits + padding) % 4 != 0 || (padding > 0 && digits == 0)) return false;
     return out.ok();
 }
 
@@ -71,14 +77,16 @@ void publicKeyBlob(const uint8_t publicKey[32], Buffer& out) {
     putString(out, publicKey, 32);
 }
 
-void publicKeyLine(const uint8_t publicKey[32], const char* comment, Buffer& out) {
+bool publicKeyLine(const uint8_t publicKey[32], const char* comment, Buffer& out) {
     Buffer blob;
     publicKeyBlob(publicKey, blob);
+    if (!blob.ok()) return false;
     out.append("ssh-ed25519 ", 12);
     base64Encode(blob.data(), blob.size(), out);
     out.append(" ", 1);
     out.append(comment, strlen(comment));
     out.append("\n", 1);
+    return out.ok();
 }
 
 void fingerprint(const uint8_t* blob, size_t size, char* out) {
@@ -87,14 +95,12 @@ void fingerprint(const uint8_t* blob, size_t size, char* out) {
     sha256_init(&ctx);
     sha256_update(&ctx, blob, size);
     sha256_final(&ctx, digest);
-    Buffer encoded;
-    base64Encode(digest, sizeof(digest), encoded);
-    if (!encoded.ok()) {
-        *out = '\0';
-        return;
+    char encoded[44];
+    for (size_t i = 0; i < sizeof(digest); i += 3) {
+        encodeGroup(digest + i, sizeof(digest) - i < 3 ? sizeof(digest) - i : 3, encoded + i / 3 * 4);
     }
     memcpy(out, "SHA256:", 7);
-    memcpy(out + 7, encoded.data(), 43);
+    memcpy(out + 7, encoded, 43);
     out[50] = '\0';
 }
 
@@ -170,6 +176,21 @@ KeyParseResult parsePrivateKey(const char* text, size_t size, KeyPair& out) {
     if (!secret.ok() || publicSize != 32 || privateSize != 64 || memcmp(privateKey + 32, publicKey, 32) != 0) {
         return KeyParseResult::Invalid;
     }
+    size_t commentSize;
+    secret.string(&commentSize);
+    if (!secret.ok()) return KeyParseResult::Invalid;
+    uint8_t pad = 1;
+    for (size_t left = secret.remaining(); left > 0; left--, pad++) {
+        if (secret.byte() != pad) return KeyParseResult::Invalid;
+    }
+    KeyPair derived {};
+    uint8_t seed[32];
+    memcpy(seed, privateKey, sizeof(seed));
+    crypto_ed25519_key_pair(derived.secretKey, derived.publicKey, seed);
+    const bool matches = memcmp(derived.publicKey, publicKey, 32) == 0;
+    Buffer::wipe(&derived, sizeof(derived));
+    Buffer::wipe(seed, sizeof(seed));
+    if (!matches) return KeyParseResult::Invalid;
     memcpy(out.publicKey, publicKey, 32);
     memcpy(out.secretKey, privateKey, 64);
     return KeyParseResult::Ok;

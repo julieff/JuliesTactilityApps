@@ -43,9 +43,12 @@ int printPublicKey(const char* path) {
             return 1;
     }
     Buffer line;
-    publicKeyLine(key.publicKey, COMMENT, line);
+    const bool formatted = publicKeyLine(key.publicKey, COMMENT, line);
     Buffer::wipe(&key, sizeof(key));
-    if (!line.ok()) return 1;
+    if (!formatted) {
+        fputs("ssh-keygen: out of memory\n", stderr);
+        return 1;
+    }
     fwrite(line.data(), 1, line.size(), stdout);
     return 0;
 }
@@ -72,13 +75,13 @@ int generate(const char* path) {
 
     Buffer privateFile, publicFile;
     encodePrivateKey(key, COMMENT, check, privateFile);
-    publicKeyLine(key.publicKey, COMMENT, publicFile);
+    const bool formatted = publicKeyLine(key.publicKey, COMMENT, publicFile);
     Buffer::wipe(&key, sizeof(key));
-    if (privateFile.size() == 0 || !privateFile.ok() || !publicFile.ok()) {
+    if (privateFile.size() == 0 || !privateFile.ok() || !formatted) {
         fputs("ssh-keygen: out of memory\n", stderr);
         return 1;
     }
-    if (!writeFile(path, privateFile) || !writeFile(publicPath, publicFile)) {
+    if (!writePrivateFile(path, privateFile) || !writeFile(publicPath, publicFile)) {
         fprintf(stderr, "ssh-keygen: cannot write %s\n", path);
         return 1;
     }

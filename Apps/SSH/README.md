@@ -62,7 +62,11 @@ Build from this directory, with ESP-IDF activated:
 ../../tt app build
 ```
 
-Tests run on the host, from this directory:
+Tests run on the host, from this directory. They need:
+
+- `tests/run.sh`: GCC (`gcc` and `g++`, with ASan and UBSan).
+- `tests/interop_keygen.py`: the same, Python 3 and OpenSSH's `ssh-keygen` on `PATH`.
+- `tests/interop_ssh.py`: all of the above, a host that can open a PTY and a running Docker daemon that your user can access. It builds an image, which pulls `debian:stable-slim` and installs `openssh-server`, so the first run needs internet access.
 
 ```sh
 tests/run.sh                        # unit tests, with ASan and UBSan (gcc, g++)

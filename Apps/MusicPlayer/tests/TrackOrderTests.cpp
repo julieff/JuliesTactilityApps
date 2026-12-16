@@ -43,5 +43,19 @@ int main() {
     // A single track repeats with repeat all and keeps shuffle valid.
     assert(nextTrackIndex(order, 1, 0, true, true, true, RepeatMode::All) == 0);
     assert(nextTrackIndex(order, 1, 0, true, true, true, RepeatMode::Off) == -1);
+
+    // A new queue of the same size plays all its tracks, wherever the previous one was left.
+    TrackOrder replaced;
+    replaced.seed = 12345;
+    current = 0;
+    for (int i = 0; i < 3; i++) current = nextTrackIndex(replaced, 5, current, true, true, true, RepeatMode::Off);
+    replaced.reset();
+    visited = {current};
+    for (int i = 0; i < 4; i++) {
+        current = nextTrackIndex(replaced, 5, current, true, true, true, RepeatMode::Off);
+        assert(current >= 0 && current < 5);
+        assert(visited.insert(current).second);
+    }
+    assert(visited.size() == 5);
     return 0;
 }

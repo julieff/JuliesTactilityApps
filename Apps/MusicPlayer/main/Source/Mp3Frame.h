@@ -8,6 +8,7 @@
 
 constexpr size_t MAX_MP3_FRAME_SIZE = 2048;
 constexpr size_t MP3_SYNC_SCAN_LIMIT = 256;
+constexpr size_t MP3_DURATION_SCAN_LIMIT = 64 * 1024;
 // MP3 frames may depend on compressed data in preceding frames (the bit reservoir).
 constexpr size_t MP3_WARMUP_FRAMES = 40;
 enum class Mp3FrameRead { Frame, Continue, End, Error, Unsupported };
@@ -99,7 +100,10 @@ inline uint32_t mp3DurationSeconds(FILE* file, std::array<uint8_t, MAX_MP3_FRAME
     size_t length = 0;
     long offset = 0;
     Mp3FrameRead read = Mp3FrameRead::Continue;
-    while (read == Mp3FrameRead::Continue) read = mp3ReadFrame(file, buffer, &length, &offset);
+    for (size_t scanned = 0; read == Mp3FrameRead::Continue; scanned += MP3_SYNC_SCAN_LIMIT) {
+        if (scanned > MP3_DURATION_SCAN_LIMIT) return 0;
+        read = mp3ReadFrame(file, buffer, &length, &offset);
+    }
     if (read != Mp3FrameRead::Frame) return 0;
 
     const uint8_t* header = buffer.data();
@@ -108,7 +112,7 @@ inline uint32_t mp3DurationSeconds(FILE* file, std::array<uint8_t, MAX_MP3_FRAME
     const uint64_t sampleRate = mp3SampleRate(header);
     const uint64_t samplesPerFrame = mpeg1 ? 1152 : 576;
     const size_t sideInfo = mpeg1 ? (mono ? 17 : 32) : (mono ? 9 : 17);
-    const size_t xingOffset = 4 + ((header[1] & 1) == 0 ? 2 : 0) + sideInfo;
+    const size_t xingOffset = 4 + sideInfo;
     uint32_t frames = 0;
     if (length >= xingOffset + 12 &&
         (memcmp(header + xingOffset, "Xing", 4) == 0 || memcmp(header + xingOffset, "Info", 4) == 0) &&

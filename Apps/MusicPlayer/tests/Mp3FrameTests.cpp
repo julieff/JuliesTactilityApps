@@ -120,6 +120,37 @@ int main() {
     assert(mp3DurationSeconds(file, buffer) == 26);
     fclose(file);
 
+    // The Info header is at the same offset in a frame with a CRC.
+    file = tmpfile();
+    assert(file != nullptr);
+    infoFrame[1] = 0xfa;
+    assert(fwrite(infoFrame.data(), 1, infoFrame.size(), file) == infoFrame.size());
+    assert(mp3DurationSeconds(file, buffer) == 26);
+    fclose(file);
+    infoFrame[1] = 0xfb;
+
+    // A large ID3 tag is skipped without using up the search budget.
+    file = tmpfile();
+    assert(file != nullptr);
+    const uint8_t largeTag[] = {'I', 'D', '3', 4, 0, 0, 0, 0x10, 0, 0};
+    assert(fwrite(largeTag, 1, sizeof(largeTag), file) == sizeof(largeTag));
+    std::vector<uint8_t> tagBody(0x10 << 14);
+    assert(fwrite(tagBody.data(), 1, tagBody.size(), file) == tagBody.size());
+    assert(fwrite(infoFrame.data(), 1, infoFrame.size(), file) == infoFrame.size());
+    assert(mp3DurationSeconds(file, buffer) == 26);
+    fclose(file);
+
+    // The first frame is only searched for within the budget.
+    for (const bool withinBudget : {true, false}) {
+        file = tmpfile();
+        assert(file != nullptr);
+        std::vector<uint8_t> garbage(withinBudget ? 32 * 1024 : 96 * 1024, 0);
+        assert(fwrite(garbage.data(), 1, garbage.size(), file) == garbage.size());
+        assert(fwrite(infoFrame.data(), 1, infoFrame.size(), file) == infoFrame.size());
+        assert(mp3DurationSeconds(file, buffer) == (withinBudget ? 26 : 0));
+        fclose(file);
+    }
+
     file = tmpfile();
     assert(file != nullptr);
     assert(mp3DurationSeconds(file, buffer) == 0);

@@ -118,6 +118,7 @@ struct MusicPlayerContext {
     lv_obj_t* miniArtistLabel = nullptr;
     lv_obj_t* miniPlayButtonLabel = nullptr;
     lv_obj_t* outputDropdown = nullptr;
+    lv_obj_t* stopButton = nullptr;
     lv_obj_t* volumeSlider = nullptr;
     lv_obj_t* volumeLabel = nullptr;
     lv_obj_t* trackTitleLabel = nullptr;

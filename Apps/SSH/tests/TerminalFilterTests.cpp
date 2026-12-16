@@ -38,5 +38,20 @@ int main() {
     sanitize(reinterpret_cast<const uint8_t*>("abcdef"), 6, text, 4);
     assert(strcmp(text, "abc") == 0);
 
+    auto clean = [](const char* input, const char* expected, size_t outSize) {
+        char out[32];
+        sanitize(reinterpret_cast<const uint8_t*>(input), strlen(input), out, outSize);
+        return strcmp(out, expected) == 0;
+    };
+    // Removing a byte must not join its neighbours into a C1 control character
+    assert(clean("\xc2\x1b\x9b" "2J", "2J", 32));
+    assert(clean("\xc2\xc2\x9b\x9b" "x", "x", 32));
+    assert(clean("a\x9b" "b", "ab", 32));
+    assert(clean("\xc3\xa9 \xe6\x97\xa5 \xf0\x9f\x98\x80\n", "\xc3\xa9 \xe6\x97\xa5 \xf0\x9f\x98\x80\n", 32));
+    assert(clean("a\xe6\x97", "a", 32));
+    assert(clean("\xc0\x9b" "a\xed\xa0\x80" "b", "ab", 32));
+    // A character that doesn't fit is left out as a whole
+    assert(clean("ab\xe6\x97\xa5", "ab", 5));
+
     puts("TerminalFilterTests passed");
 }

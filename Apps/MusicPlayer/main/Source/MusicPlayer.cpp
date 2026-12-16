@@ -133,6 +133,10 @@ void onOutputChanged(lv_event_t* event) {
     setVolumeSliderFromDevice(context);
 }
 
+void onStopPressed(lv_event_t* event) {
+    musicPlayerRequestStop(static_cast<MusicPlayerContext*>(lv_event_get_user_data(event)));
+}
+
 void onVolumeChanged(lv_event_t* event) {
     auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
     if (context->updatingVolumeSlider) {
@@ -572,6 +576,10 @@ void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coo
     lv_obj_set_state(context->outputDropdown, LV_STATE_DISABLED, outputOptions.empty());
     lv_obj_add_event_cb(context->outputDropdown, onOutputChanged, LV_EVENT_VALUE_CHANGED, context);
 
+    context->stopButton = lv_button_create(outputCard);
+    setButtonText(context->stopButton, LV_SYMBOL_STOP " Stop playback");
+    lv_obj_add_event_cb(context->stopButton, onStopPressed, LV_EVENT_CLICKED, context);
+
     auto* volumeRow = createRow(outputCard);
     auto* volumeTitle = lv_label_create(volumeRow);
     lv_label_set_text(volumeTitle, "Volume");
@@ -829,9 +837,12 @@ void onRefreshTimer(lv_timer_t* timer) {
         }
         lv_label_set_text(context->playbackStatusLabel, status.c_str());
     }
+    const bool active = state == MusicPlaybackState::Opening || state == MusicPlaybackState::Playing ||
+                        state == MusicPlaybackState::Paused;
+    if (context->stopButton != nullptr) {
+        lv_obj_set_state(context->stopButton, LV_STATE_DISABLED, !active);
+    }
     if (context->outputDropdown != nullptr) {
-        const bool active = state == MusicPlaybackState::Opening || state == MusicPlaybackState::Playing ||
-                            state == MusicPlaybackState::Paused;
         bool noOutput = false;
         {
             std::lock_guard lock(context->outputMutex);
@@ -848,6 +859,7 @@ void clearWidgetPointers(MusicPlayerContext* context) {
     context->miniArtistLabel = nullptr;
     context->miniPlayButtonLabel = nullptr;
     context->outputDropdown = nullptr;
+    context->stopButton = nullptr;
     context->volumeSlider = nullptr;
     context->volumeLabel = nullptr;
     context->trackTitleLabel = nullptr;

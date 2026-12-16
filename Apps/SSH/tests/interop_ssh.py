@@ -14,8 +14,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssh-server 
  && ed='HostKey /etc/ssh/ssh_host_ed25519_key\n' \
  && printf "Port 2201\n${base}${ed}PasswordAuthentication yes\nKbdInteractiveAuthentication no\nBanner /etc/ssh/banner\nPidFile /run/sshd1.pid\n" > /etc/ssh/c1 \
  && printf "Port 2202\n${base}${ed}PasswordAuthentication no\nKbdInteractiveAuthentication yes\nPidFile /run/sshd2.pid\n" > /etc/ssh/c2 \
- && printf "Port 2203\n${base}HostKey /etc/ssh/ssh_host_rsa_key\nPidFile /run/sshd3.pid\n" > /etc/ssh/c3
-CMD /usr/sbin/sshd -f /etc/ssh/c1 && /usr/sbin/sshd -f /etc/ssh/c2 && exec /usr/sbin/sshd -D -e -f /etc/ssh/c3
+ && printf "Port 2203\n${base}HostKey /etc/ssh/ssh_host_rsa_key\nPidFile /run/sshd3.pid\n" > /etc/ssh/c3 \
+ && printf "Port 2204\nUsePAM no\nMaxAuthTries 20\nPerSourcePenalties no\n${ed}PasswordAuthentication yes\nKbdInteractiveAuthentication yes\nPidFile /run/sshd4.pid\n" > /etc/ssh/c4
+CMD /usr/sbin/sshd -f /etc/ssh/c1 && /usr/sbin/sshd -f /etc/ssh/c2 && /usr/sbin/sshd -f /etc/ssh/c4 && exec /usr/sbin/sshd -D -e -f /etc/ssh/c3
 """
 PASSWORD = b"correct horse\r"
 failures = 0
@@ -86,9 +87,9 @@ env = {**os.environ, "SSH_TEST_HOME": home, "ASAN_OPTIONS": "detect_leaks=1"}
 known = os.path.join(home, "known_hosts")
 
 docker("build", "-q", "-t", IMAGE, "-", input=DOCKERFILE.encode())
-container = docker("run", "-d", "--rm", "-p", "127.0.0.1::2201", "-p", "127.0.0.1::2202", "-p", "127.0.0.1::2203", IMAGE)
+container = docker("run", "-d", "--rm", "-p", "127.0.0.1::2201", "-p", "127.0.0.1::2202", "-p", "127.0.0.1::2203", "-p", "127.0.0.1::2204", IMAGE)
 try:
-    ports = {p: docker("port", container, str(p)).splitlines()[0].rsplit(":", 1)[1] for p in (2201, 2202, 2203)}
+    ports = {p: docker("port", container, str(p)).splitlines()[0].rsplit(":", 1)[1] for p in (2201, 2202, 2203, 2204)}
     time.sleep(2)
     def args(*command, port=2201, extra=()):
         return ["-p", ports[port], *extra, "tester@127.0.0.1", *command]
@@ -132,6 +133,14 @@ try:
     check("y accepts the host key, then keyboard-interactive asks for the password", r.expect(b"assword: "), r.output)
     r.type(PASSWORD)
     check("keyboard-interactive login", r.wait() == 0 and b"kbd-ok" in r.output, r.output)
+
+    r = Run(args("echo fallback-ok", port=2204))
+    r.expect(b"(yes/no)? ")
+    r.type(b"y\r")
+    check("the password is asked for when keyboard-interactive keeps failing", r.expect(b"password: "), r.output)
+    if b"password: " in r.output:
+        r.type(PASSWORD)
+    check("password login after failed keyboard-interactive", r.wait() == 0 and b"fallback-ok" in r.output, r.output)
 
     wrong = os.path.join(tmp, "wrong_key")
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", wrong], check=True)

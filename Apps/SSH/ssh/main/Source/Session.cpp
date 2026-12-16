@@ -56,6 +56,8 @@ class Channel {
     int pendingReplies = 0;
     EscapeFilter escapes;
     LineFeedFilter lineFeeds;
+    // Input that waits for window space
+    Buffer pending;
 
     bool sendSimple(uint8_t type) {
         Buffer message;
@@ -64,19 +66,24 @@ class Channel {
         return transport.send(message);
     }
 
-    bool sendData(const uint8_t* data, size_t size) {
-        while (size > 0) {
-            const size_t count = size < remoteMaxData ? size : remoteMaxData;
+    bool flushData() {
+        while (pending.size() > 0 && remoteWindow > 0) {
+            size_t count = pending.size() < remoteMaxData ? pending.size() : remoteMaxData;
+            if (count > remoteWindow) count = remoteWindow;
             Buffer message;
             putByte(message, MSG_DATA);
             putU32(message, remoteId);
-            putString(message, data, count);
+            putString(message, pending.data(), count);
             if (!transport.send(message)) return false;
-            remoteWindow -= count < remoteWindow ? static_cast<uint32_t>(count) : remoteWindow;
-            data += count;
-            size -= count;
+            remoteWindow -= static_cast<uint32_t>(count);
+            pending.consume(count);
         }
         return true;
+    }
+
+    bool sendData(const uint8_t* data, size_t size) {
+        pending.append(data, size);
+        return pending.ok() && flushData();
     }
 
     bool output(int fd, const uint8_t* data, size_t size) {
@@ -132,7 +139,7 @@ public:
 
     bool isClosed() const { return closed; }
     int exitStatus() const { return status; }
-    bool wantsInput() const { return !eofSent && !closed && remoteWindow > 0; }
+    bool wantsInput() const { return !eofSent && !closed && remoteWindow > 0 && pending.size() == 0; }
 
     bool open(const char* command) {
         Buffer message;
@@ -210,7 +217,7 @@ public:
                 reader.u32();
                 const uint32_t added = reader.u32();
                 remoteWindow = added > UINT32_MAX - remoteWindow ? UINT32_MAX : remoteWindow + added;
-                return reader.ok();
+                return reader.ok() && flushData();
             }
             case MSG_DATA: {
                 reader.u32();

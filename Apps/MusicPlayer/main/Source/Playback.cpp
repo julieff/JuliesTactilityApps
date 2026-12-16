@@ -486,6 +486,7 @@ void musicPlayerRequestStart(MusicPlayerContext* context, int32_t trackIndex) {
         std::lock_guard lock(context->tracksMutex);
         if (trackIndex < 0 || static_cast<size_t>(trackIndex) >= context->tracks.size()) return;
         context->playbackQueue = context->tracks;
+        context->shuffleOrder.reset();
     }
     musicPlayerRequestQueueStart(context, trackIndex);
 }
@@ -495,6 +496,7 @@ void musicPlayerRequestStartWithQueue(MusicPlayerContext* context, std::vector<M
     {
         std::lock_guard lock(context->tracksMutex);
         context->playbackQueue = std::move(queue);
+        context->shuffleOrder.reset();
     }
     musicPlayerRequestQueueStart(context, trackIndex);
 }

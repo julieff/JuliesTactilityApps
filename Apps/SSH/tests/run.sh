@@ -14,11 +14,11 @@ for c in $tp/monocypher/*.c $tp/sha256/*.c; do
     gcc "${flags[@]}" "${inc[@]}" -c "$c" -o "$o"
     objects+=("$o")
 done
-sources=(shared/Wire.cpp shared/Keys.cpp ssh/main/Source/Cipher.cpp ssh/main/Source/KnownHosts.cpp ssh/main/Source/TerminalFilter.cpp)
+sources=(shared/Wire.cpp shared/Keys.cpp shared/Console.cpp ssh/main/Source/Cipher.cpp ssh/main/Source/KnownHosts.cpp ssh/main/Source/TerminalFilter.cpp)
 failed=0
 for test in tests/*Tests.cpp; do
     name=$(basename "$test" .cpp)
-    g++ -std=c++20 "${flags[@]}" "${inc[@]}" "$test" "${sources[@]}" "${objects[@]}" -o "$out/$name"
-    "$out/$name" || failed=1
+    g++ -std=c++20 "${flags[@]}" -Itests/host "${inc[@]}" "$test" "${sources[@]}" "${objects[@]}" -o "$out/$name"
+    "$out/$name" </dev/null || failed=1
 done
 exit $failed

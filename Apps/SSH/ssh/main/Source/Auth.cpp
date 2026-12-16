@@ -131,7 +131,8 @@ bool authenticate(Transport& transport, const char* user, const char* host, cons
     if (!transport.send(message)) return false;
     Method current = Method::None;
     bool keyTried = false;
-    int prompted = 0;
+    int interactiveAttempts = 0;
+    int passwordAttempts = 0;
     int infoRequests = 0;
     while (true) {
         if (!transport.receive(message, REPLY_TIMEOUT_MS)) return false;
@@ -175,15 +176,15 @@ bool authenticate(Transport& transport, const char* user, const char* host, cons
             keyTried = true;
             current = Method::PublicKey;
             if (!sendPublicKey(transport, user, *key)) return false;
-        } else if (prompted < MAX_PROMPTED_ATTEMPTS && nameListContains(methods, size, "keyboard-interactive")) {
-            prompted++;
+        } else if (interactiveAttempts < MAX_PROMPTED_ATTEMPTS && nameListContains(methods, size, "keyboard-interactive")) {
+            interactiveAttempts++;
             current = Method::KeyboardInteractive;
             startRequest(message, user, "keyboard-interactive");
             putString(message, "");
             putString(message, "");
             if (!transport.send(message)) return false;
-        } else if (prompted < MAX_PROMPTED_ATTEMPTS && nameListContains(methods, size, "password")) {
-            prompted++;
+        } else if (passwordAttempts < MAX_PROMPTED_ATTEMPTS && nameListContains(methods, size, "password")) {
+            passwordAttempts++;
             current = Method::Password;
             if (!sendPassword(transport, user, host)) return false;
         } else {
