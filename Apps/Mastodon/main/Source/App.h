@@ -2,6 +2,7 @@
 
 #include "Api.h"
 #include "Callback.h"
+#include "MediaLoader.h"
 #include "Worker.h"
 
 #include <app/instance.h>
@@ -29,9 +30,36 @@ struct NavEntry {
 /** The lists that show posts. The detail view opens a copy of a post, found in one of them by its id. */
 enum class StatusList { Timeline, Pinned, Profile, Search };
 
+/** A photo of the draft */
+struct DraftPhoto {
+    std::string path;
+    std::string description;
+    /** Set once the photo is uploaded, together with the description that was sent with it */
+    std::string mediaId;
+    std::string uploadedDescription;
+};
+
+/** A downloaded picture, or why there is none */
+struct Picture {
+    PictureRequest request;
+    uint8_t* pixels = nullptr;
+    const char* error = nullptr;
+    /** What the image widgets show. Its address stays the same while they exist. */
+    lv_image_dsc_t image {};
+};
+
+/** A place in the view that shows a picture once it is loaded */
+struct PictureSlot {
+    lv_obj_t* holder = nullptr;
+    /** Says that the picture is loading or why it is missing. nullptr for avatars, which stay blank. */
+    lv_obj_t* label = nullptr;
+    PictureRequest request;
+    bool filled = false;
+};
+
 enum class ActionType {
-    Back, StartSignIn, BrowsePublic, SubmitCode, Refresh, LoadMore, SwitchFeed, Open, Reveal,
-    NewPost, Reply, Favourite, Boost, Send, ShowSettings, AskSignOut, SignOut, ShowSignIn, UseCode,
+    Back, ShowMedia, AddPhoto, RemovePhoto, StartSignIn, BrowsePublic, SubmitCode, Refresh, LoadMore, SwitchFeed, Open, Reveal,
+    LoadNewer, JumpToNewest, PositionChanged, NewPost, Reply, Favourite, Boost, Send, ShowSettings, AskSignOut, SignOut, ShowSignIn, UseCode,
     ShowSearch, RunSearch, OpenProfile, ShowOwnProfile, Follow, Unfollow, Mute, Unmute, AskBlock, Block, Unblock,
     Vote, SubmitVote, Pin, Unpin
 };
@@ -70,7 +98,10 @@ struct App {
     Operation busyOperation = Operation::Public;
     /** What the running request is about, to apply its result */
     std::string runningCursor;
+    std::string runningMinId;
     std::string runningStatusId;
+    std::string runningFilePath;
+    std::string runningDescription;
     bool runningUndo = false;
 
     View view = View::SignIn;
@@ -115,6 +146,24 @@ struct App {
     bool reachedLimit = false;
     /** The row that gets the focus when the timeline is built again */
     int32_t focusedRow = 0;
+    /** The topmost visible post of the home timeline, and how far it is scrolled past the top in pixels */
+    std::string anchor;
+    int32_t anchorOffset = 0;
+    /** The newest post that was at the top of the screen */
+    std::string seen;
+    /** The version of the server's home marker when it was last read */
+    std::string markerVersion;
+    /** The anchor that was last handed to the app task to save */
+    std::string reportedAnchor;
+    /** The anchor and the marker version as they are on the device. Belongs to the app task. */
+    std::string savedPosition;
+    /** Posts arrived above the resumed position and the newest wasn't reached yet */
+    bool newPosts = false;
+    /** The server can have posts above the loaded ones */
+    bool newerAvailable = false;
+    std::string newerCursor;
+    /** The cursor ids of the post rows that are on screen, in row order */
+    tt::std::vector<std::string> renderedIds;
 
     // Views that were left, the newest last: back goes to the newest
     tt::std::vector<NavEntry> history;
@@ -122,10 +171,18 @@ struct App {
     // Detail. The post is a copy, as it can come from a profile or a search.
     Status opened;
     bool revealed = false;
+    /** Sensitive or blurred media of the open post was asked for */
+    bool mediaRevealed = false;
     /** The options of the poll that are selected to vote for, as bits of their indexes */
     uint32_t voteSelection = 0;
     /** The option that was toggled last, which keeps the focus when the view is built again */
     int32_t voteFocus = -1;
+
+    // Pictures. The slots belong to the widgets and are what is wanted, the pictures outlive them.
+    MediaLoader media;
+    uint32_t mediaBit = 0;
+    tt::std::vector<Picture*> pictures;
+    tt::std::vector<PictureSlot> slots;
 
     // Search
     std::string searchInput;
@@ -155,6 +212,11 @@ struct App {
     /** The text that draftKey was used for: a changed draft needs a new key */
     std::string draftKeyFor;
     View composeReturn = View::Timeline;
+    tt::std::vector<DraftPhoto> draftPhotos;
+    /** Send was pressed, and the post follows once its photos are uploaded */
+    bool sending = false;
+    /** The draft as it was when Send was pressed */
+    std::string sendingFor;
 
     // Widgets, nulled when destroyed
     lv_obj_t* container = nullptr;
@@ -165,6 +227,10 @@ struct App {
     lv_obj_t* spoilerField = nullptr;
     lv_obj_t* counter = nullptr;
     lv_obj_t* searchField = nullptr;
+    /** One description field per photo of the draft */
+    tt::std::vector<lv_obj_t*> descriptionFields;
+    lv_obj_t* timelineList = nullptr;
+    lv_obj_t* newPostsButton = nullptr;
 };
 
 /** Owns an App allocated with tt::newObject() */
@@ -184,11 +250,19 @@ void updateNotice(App* app);
 void readInputs(App* app);
 void createWidgets(lv_obj_t* parent, void* userData);
 void destroyWidgets(void* userData);
+/** Puts the loaded pictures into their slots. Requires the LVGL lock. */
+void fillPictureSlots(App* app);
+/** Frees every picture. Only when no widgets are left. */
+void freePictures(App* app);
 
 /** On the app task, without the LVGL lock */
 void startApp(App* app);
 void handleActions(App* app);
 void handleResult(App* app);
 void handleCallback(App* app);
+/** Shows the pictures that arrived and loads the ones that the view wants */
+void updateMedia(App* app);
+/** Saves the position in the home timeline when it changed */
+void storePosition(App* app);
 
 }

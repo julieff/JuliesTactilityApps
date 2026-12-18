@@ -25,6 +25,18 @@ struct Poll {
     tt::std::vector<uint32_t> ownVotes;
 };
 
+struct Attachment {
+    /** "image", "video", "gifv", "audio" or "unknown" */
+    std::string type;
+    /** The https address of the picture that stands for it, empty when there is none */
+    std::string previewUrl;
+    /** The author's description (alt text) */
+    std::string description;
+    /** The size of the preview as the server says it, 0 when it doesn't */
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
 struct Status {
     std::string id;
     /** The id of the timeline entry, which is the boost's own id for a boost: the max_id of the next page */
@@ -32,6 +44,8 @@ struct Status {
     std::string accountId;
     std::string account;
     std::string displayName;
+    /** The https address of the author's picture, empty when there is none */
+    std::string avatarUrl;
     std::string content;
     std::string spoiler;
     std::string visibility;
@@ -40,16 +54,26 @@ struct Status {
     /** The titles of the server-side filters with the "warn" action that matched */
     std::string filterTitle;
     std::vector<std::string> mentions;
+    std::vector<Attachment> media;
     Poll poll;
     bool favourited = false;
     bool reblogged = false;
     bool sensitive = false;
     bool filtered = false;
     bool hasMedia = false;
+    /** A server-side filter with the "blur" action matched: the media is hidden until asked for */
+    bool blurred = false;
     bool hasPoll = false;
     bool pinned = false;
     bool truncated = false;
 };
+
+/**
+ * Whether the media of a post may be loaded.
+ * @param revealed the text behind a content warning or a "warn" filter was asked for
+ * @param mediaRevealed sensitive or blurred media was asked for
+ */
+bool mediaAllowed(const Status& status, bool revealed, bool mediaRevealed);
 
 struct Account {
     std::string id;
@@ -62,6 +86,8 @@ struct Profile {
     std::string id;
     std::string acct;
     std::string displayName;
+    /** The https address of the picture, empty when there is none */
+    std::string avatarUrl;
     /** The bio as plain text */
     std::string note;
     uint32_t followers = 0;
@@ -90,7 +116,7 @@ struct SearchResult {
  * and nextCursor is the id of the last status of the page, hidden or not.
  */
 bool parseTimeline(const std::string& json, tt::std::vector<Status>& out, std::string& error, size_t& received,
-                   std::string& nextCursor);
+                   std::string& nextCursor, std::string* firstCursor = nullptr);
 bool parseAccount(const std::string& json, Account& out);
 bool parseProfile(const std::string& json, Profile& out);
 bool parseStatus(const std::string& json, Status& out);
@@ -101,6 +127,8 @@ bool parseRelationship(const std::string& json, Relationship& out);
 bool parseRelationships(const std::string& json, tt::std::vector<Relationship>& out);
 /** Accounts and posts of a search, at most ten of each */
 bool parseSearch(const std::string& json, SearchResult& out, std::string& error);
+/** The home timeline marker of a markers response. False when there is none. */
+bool parseHomeMarker(const std::string& json, std::string& lastReadId, uint32_t& version);
 /** Reads a non-empty string member of a top-level object, which must be present once */
 bool jsonObjectString(const std::string& json, const char* name, std::string& out);
 

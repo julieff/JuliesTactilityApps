@@ -15,12 +15,13 @@ flags="-std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined"
 
 c++ $flags tests/PkceTests.cpp main/Source/Pkce.cpp -o "$out/pkce"
 c++ $flags tests/TextTests.cpp main/Source/Text.cpp -o "$out/text"
+c++ $flags tests/DitherTests.cpp main/Source/Dither.cpp -o "$out/dither"
 c++ $flags -I "$json/include" -I "$kernel" -I "$cpp" tests/StatusTests.cpp main/Source/Status.cpp main/Source/Text.cpp \
     "$json/binary/libjson-stream-module.a" "$sdk/Libraries/TactilityKernel/binary/libTactilityKernel.a" -o "$out/status"
 c++ $flags -I "$json/include" -I "$http" -I "$kernel" -I "$cpp" tests/ApiTests.cpp main/Source/Api.cpp \
     main/Source/Status.cpp main/Source/Text.cpp "$json/binary/libjson-stream-module.a" \
     "$sdk/Libraries/TactilityKernel/binary/libTactilityKernel.a" -o "$out/api"
-for test in pkce text status api; do
+for test in pkce text dither status api; do
     "$out/$test"
     echo "$test: passed"
 done

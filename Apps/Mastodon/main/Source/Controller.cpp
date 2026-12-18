@@ -3,6 +3,8 @@
 #include "Random.h"
 #include "Text.h"
 
+#include <Image.h>
+
 #include <app/event.h>
 #include <lvgl/lvgl.h>
 #include <lvgl_window_manager/dialog.h>
@@ -22,6 +24,18 @@ bool signedIn(const App* app) {
 
 bool isTimeline(Operation operation) {
     return operation == Operation::Home || operation == Operation::Public;
+}
+
+void resetPosition(App* app) {
+    app->anchor.clear();
+    app->anchorOffset = 0;
+    app->seen.clear();
+    app->markerVersion.clear();
+    app->reportedAnchor.clear();
+    app->newPosts = false;
+    app->newerAvailable = false;
+    app->newerCursor.clear();
+    app->renderedIds.clear();
 }
 
 void setNotice(App* app, std::string text, bool error) {
@@ -139,6 +153,7 @@ void returnView(App* app) {
     app->view = entry.view;
     app->opened = entry.opened;
     app->revealed = entry.revealed;
+    app->mediaRevealed = false;
     app->voteSelection = 0;
     app->voteFocus = -1;
     const std::string profileId(entry.profileId.begin(), entry.profileId.end());
@@ -200,6 +215,13 @@ Job timelineJob(const App* app, const std::string& cursor) {
     job.operation = app->feed == Feed::Home && signedIn(app) ? Operation::Home : Operation::Public;
     job.credentials = app->credentials;
     job.cursor = cursor;
+    // A home timeline that is loaded from nothing resumes where it was left
+    if (job.operation == Operation::Home && cursor.empty() && app->statuses.empty()) {
+        job.resume = true;
+        job.anchor = app->anchor;
+        job.seen = app->seen;
+        job.markerVersion = app->markerVersion;
+    }
     return job;
 }
 
@@ -222,11 +244,16 @@ void clearDraft(App* app) {
     app->draftVisibility.clear();
     app->draftKey.clear();
     app->draftKeyFor.clear();
+    app->draftPhotos.clear();
+    app->sending = false;
+    app->sendingFor.clear();
 }
 
 /** What the draft says, so that an edit after sending is told apart from the text that was sent */
 std::string draftFingerprint(const App* app) {
-    return app->draftText + '\x1f' + app->draftSpoiler + '\x1f' + app->replyToId;
+    std::string fingerprint = app->draftText + '\x1f' + app->draftSpoiler + '\x1f' + app->replyToId;
+    for (const auto& photo : app->draftPhotos) fingerprint += '\x1e' + photo.path + '\x1d' + photo.description;
+    return fingerprint;
 }
 
 /** Actions that send requests with the token, which are not started once sign-out was confirmed */
@@ -234,10 +261,13 @@ bool usesToken(ActionType type) {
     switch (type) {
         case ActionType::Refresh:
         case ActionType::LoadMore:
+        case ActionType::LoadNewer:
+        case ActionType::JumpToNewest:
         case ActionType::SwitchFeed:
         case ActionType::Favourite:
         case ActionType::Boost:
         case ActionType::Send:
+        case ActionType::AddPhoto:
         case ActionType::RunSearch:
         case ActionType::OpenProfile:
         case ActionType::ShowOwnProfile:
@@ -309,12 +339,16 @@ void pump(App* app) {
         app->queue.pop_front();
         const Operation operation = job.operation;
         app->runningCursor = job.cursor;
+        app->runningMinId = job.minId;
         app->runningStatusId = job.statusId;
+        app->runningFilePath = job.filePath;
+        app->runningDescription = job.description;
         app->runningUndo = job.undo;
         if (app->worker.start(std::move(job))) {
             app->busy = true;
             app->busyOperation = operation;
         } else {
+            if (operation == Operation::Upload) app->sending = false;
             setNotice(app, "Out of memory: could not start the request", true);
         }
     }
@@ -330,6 +364,35 @@ void onSignOutResult(int32_t button, void* userData) {
         render(app);
     }
     lvgl_unlock();
+}
+
+void onPhotoPicked(const char* const* paths, uint32_t count, void* userData) {
+    auto* app = static_cast<App*>(userData);
+    lvgl_lock();
+    app->dialogOpen = false;
+    readInputs(app);
+    const bool add = count > 0 && app->view == View::Compose && !app->sending &&
+                     app->draftPhotos.size() < MAX_POST_PHOTOS;
+    if (add) {
+        DraftPhoto photo;
+        photo.path = paths[0];
+        app->draftPhotos.push_back(std::move(photo));
+    }
+    if (add || app->renderPending) render(app);
+    lvgl_unlock();
+}
+
+void pickPhoto(App* app) {
+    static const char* const extensions[] = { "jpg", "jpeg", "png" };
+    const WindowFileDialogOptions options = {
+        .flags = 0,
+        .path = nullptr,
+        .name = nullptr,
+        .extensions = extensions,
+        .extension_count = 3,
+    };
+    app->dialogOpen = window_manager_file_dialog(app->appInstanceId, &options, onPhotoPicked, app) == ERROR_NONE;
+    if (!app->dialogOpen) setNotice(app, "Couldn't open the file picker", true);
 }
 
 void onBlockResult(int32_t button, void* userData) {
@@ -403,9 +466,27 @@ void submitCode(App* app) {
 }
 
 void startPost(App* app) {
-    if (app->busy && app->busyOperation == Operation::Post) return;
-    if (app->draftText.find_first_not_of(" \t\r\n") == std::string::npos) {
+    if (app->busy && (app->busyOperation == Operation::Post || app->busyOperation == Operation::Upload)) return;
+    if (std::any_of(app->queue.begin(), app->queue.end(), [](const Job& job) {
+            return job.operation == Operation::Post || job.operation == Operation::Upload;
+        })) return;
+    app->sending = false;
+    if (app->draftText.find_first_not_of(" \t\r\n") == std::string::npos && app->draftPhotos.empty()) {
         setNotice(app, "Write something first", true);
+        return;
+    }
+    // The photos go first, one by one. Each result comes back here.
+    for (const auto& photo : app->draftPhotos) {
+        if (!photo.mediaId.empty() && photo.uploadedDescription == photo.description) continue;
+        Job upload;
+        upload.operation = Operation::Upload;
+        upload.credentials = app->credentials;
+        upload.filePath = photo.path;
+        upload.description = photo.description;
+        app->queue.push_back(std::move(upload));
+        app->sending = true;
+        app->sendingFor = draftFingerprint(app);
+        clearNotice(app);
         return;
     }
     // The same draft is sent with the same key, so that a server that received it already ignores it.
@@ -427,6 +508,7 @@ void startPost(App* app) {
     job.statusId = app->replyToId;
     job.visibility = app->replyToId.empty() ? "" : app->draftVisibility;
     job.idempotencyKey = app->draftKey;
+    for (const auto& photo : app->draftPhotos) job.mediaIds.push_back(photo.mediaId);
     app->queue.push_back(std::move(job));
     clearNotice(app);
 }
@@ -551,9 +633,29 @@ Effects apply(App* app, const Action& action, bool& changed) {
             }
             changed = false;
             break;
+        case ActionType::LoadNewer:
+            if (app->feed == Feed::Home && !timelinePending(app) && app->newerAvailable && !app->newerCursor.empty()) {
+                Job job = timelineJob(app, "");
+                job.minId = app->newerCursor;
+                app->queue.push_back(std::move(job));
+            }
+            changed = false;
+            break;
+        case ActionType::JumpToNewest:
+            clearNotice(app);
+            dropQueuedTimelines(app);
+            effects.cancel = app->busy && isTimeline(app->busyOperation);
+            app->queue.push_back(timelineJob(app, ""));
+            changed = false;
+            break;
+        case ActionType::PositionChanged:
+            changed = false;
+            break;
         case ActionType::SwitchFeed: {
             if (!signedIn(app)) break;
             app->feed = app->feed == Feed::Home ? Feed::Public : Feed::Home;
+            app->newPosts = false;
+            app->newerAvailable = false;
             app->statuses.clear();
             app->moreAvailable = false;
             app->reachedLimit = false;
@@ -577,9 +679,13 @@ Effects apply(App* app, const Action& action, bool& changed) {
             app->voteSelection = 0;
             app->voteFocus = -1;
             app->revealed = false;
+            app->mediaRevealed = false;
             clearNotice(app);
             break;
         }
+        case ActionType::ShowMedia:
+            app->mediaRevealed = true;
+            break;
         case ActionType::Reveal:
             app->revealed = !app->revealed;
             break;
@@ -605,6 +711,22 @@ Effects apply(App* app, const Action& action, bool& changed) {
         case ActionType::Send:
             startPost(app);
             changed = false;
+            break;
+        case ActionType::AddPhoto:
+            changed = false;
+            if (app->view != View::Compose || !signedIn(app) || app->sending || app->dialogOpen ||
+                app->draftPhotos.size() >= MAX_POST_PHOTOS) break;
+            clearNotice(app);
+            pickPhoto(app);
+            break;
+        case ActionType::RemovePhoto:
+            if (app->sending || (app->busy && app->busyOperation == Operation::Post) ||
+                static_cast<size_t>(action.value) >= app->draftPhotos.size()) {
+                changed = false;
+                break;
+            }
+            app->draftPhotos.erase(app->draftPhotos.begin() + action.value);
+            clearNotice(app);
             break;
         case ActionType::ShowSettings:
             if (!signedIn(app)) break;
@@ -756,6 +878,7 @@ void finishSignOut(App* app, const ApiResult& result, bool removed) {
     forgetAccountViews(app);
     app->unsaved = false;
     app->signingOut = false;
+    resetPosition(app);
     app->statuses.clear();
     app->moreAvailable = false;
     app->reachedLimit = false;
@@ -773,6 +896,54 @@ void finishSignOut(App* app, const ApiResult& result, bool removed) {
     }
 }
 
+/** Where a home timeline that replaced the shown one starts */
+void applyHomePosition(App* app, const ApiResult& result) {
+    app->newPosts = result.unseen;
+    app->newerAvailable = result.newerAvailable;
+    app->newerCursor = result.newerCursor;
+    if (!result.markerVersion.empty()) app->markerVersion = result.markerVersion;
+    if (!result.anchor.empty() && result.anchor != app->anchor) {
+        app->anchor = result.anchor;
+        app->anchorOffset = 0;
+    }
+    if (!result.seen.empty() && (app->seen.empty() || isNewerId(result.seen, app->seen))) app->seen = result.seen;
+    const auto found = std::find_if(app->statuses.begin(), app->statuses.end(),
+                                    [&](const Status& status) { return status.cursorId == app->anchor; });
+    if (!result.anchor.empty() && found != app->statuses.end()) {
+        app->focusedRow = static_cast<int32_t>(found - app->statuses.begin());
+        return;
+    }
+    app->anchor.clear();
+    app->anchorOffset = 0;
+    if (app->statuses.empty()) return;
+    // A saved post that is gone is replaced by the one that took its place
+    if (!result.anchor.empty()) app->focusedRow = static_cast<int32_t>(std::min(result.newPosts, app->statuses.size() - 1));
+    app->anchor = app->statuses[static_cast<size_t>(app->focusedRow)].cursorId;
+    if (app->seen.empty() || isNewerId(app->anchor, app->seen)) app->seen = app->anchor;
+}
+
+void applyNewerPosts(App* app, ApiResult& result) {
+    app->newerAvailable = result.newerAvailable && !result.newerCursor.empty();
+    if (!result.newerCursor.empty()) app->newerCursor = result.newerCursor;
+    tt::std::vector<Status> merged;
+    for (auto& status : result.statuses) {
+        const bool known = std::any_of(app->statuses.begin(), app->statuses.end(),
+                                       [&](const Status& other) { return other.cursorId == status.cursorId; });
+        if (!known) merged.push_back(std::move(status));
+    }
+    if (merged.empty()) return;
+    if (isNewerId(merged.front().cursorId, app->seen)) app->newPosts = true;
+    app->focusedRow = static_cast<int32_t>(merged.size()) - 1;
+    for (auto& status : app->statuses) merged.push_back(std::move(status));
+    app->statuses = std::move(merged);
+    if (app->statuses.size() > MAX_TIMELINE) {
+        app->statuses.resize(MAX_TIMELINE);
+        app->moreAvailable = true;
+        app->reachedLimit = false;
+        app->olderCursor = app->statuses.back().cursorId;
+    }
+}
+
 void applyTimeline(App* app, ApiResult& result, bool& changed) {
     changed = false;
     // A page of another server is old: the server was changed while it was loading
@@ -784,10 +955,15 @@ void applyTimeline(App* app, ApiResult& result, bool& changed) {
     }
     const Feed resultFeed = result.operation == Operation::Home ? Feed::Home : Feed::Public;
     if (resultFeed != app->feed && signedIn(app)) return;
+    if (!app->runningMinId.empty()) {
+        applyNewerPosts(app, result);
+        return;
+    }
     if (app->runningCursor.empty()) {
         app->statuses = std::move(result.statuses);
         app->focusedRow = 0;
         app->reachedLimit = false;
+        if (resultFeed == Feed::Home) applyHomePosition(app, result);
     } else {
         for (auto& status : result.statuses) {
             const bool known = std::any_of(app->statuses.begin(), app->statuses.end(),
@@ -814,6 +990,9 @@ void startApp(App* app) {
             app->serverInput = host(saved.origin);
             app->view = View::Timeline;
             app->feed = Feed::Home;
+            loadPosition(saved.origin, app->anchor, app->seen, app->markerVersion);
+            app->savedPosition = app->anchor + '\n' + app->markerVersion;
+            app->reportedAnchor = app->anchor;
             app->verifyPurpose = VerifyPurpose::Startup;
             Job verify;
             verify.operation = Operation::Verify;
@@ -834,6 +1013,86 @@ void startApp(App* app) {
     lvgl_unlock();
 }
 
+void updateMedia(App* app) {
+    if (app->media.isDone()) app->media.finish();
+    tt::std::vector<PictureResult> ready = app->media.take();
+
+    lvgl_lock();
+    for (auto& result : ready) {
+        auto* picture = tt::newObject<Picture>();
+        if (picture == nullptr) {
+            web::freeImageMemory(result.pixels);
+            continue;
+        }
+        picture->request = std::move(result.request);
+        picture->pixels = result.pixels;
+        picture->error = result.error;
+        if (result.pixels != nullptr) {
+            uint32_t bytesPerPixel = 2;
+            lv_color_format_t format = LV_COLOR_FORMAT_RGB565;
+            if (result.format == PixelFormat::Argb8888) {
+                bytesPerPixel = 4;
+                format = LV_COLOR_FORMAT_ARGB8888;
+            } else if (result.format == PixelFormat::Gray8) {
+                bytesPerPixel = 1;
+                format = LV_COLOR_FORMAT_L8;
+            }
+            picture->image.header.magic = LV_IMAGE_HEADER_MAGIC;
+            picture->image.header.cf = format;
+            picture->image.header.w = result.width;
+            picture->image.header.h = result.height;
+            picture->image.header.stride = result.width * bytesPerPixel;
+            picture->image.data_size = result.width * result.height * bytesPerPixel;
+            picture->image.data = result.pixels;
+        }
+        app->pictures.push_back(picture);
+    }
+    fillPictureSlots(app);
+
+    tt::std::vector<PictureRequest> missing;
+    bool runningIsWanted = false;
+    // A photo doesn't wait for a batch of avatars
+    bool photoWaiting = false;
+    for (const auto& slot : app->slots) {
+        const auto same = [&](const PictureRequest& other) { return other.matches(slot.request); };
+        if (app->media.isRunning() &&
+            std::any_of(app->media.requests().begin(), app->media.requests().end(), same)) {
+            runningIsWanted = true;
+        }
+        const bool loaded = std::any_of(app->pictures.begin(), app->pictures.end(),
+                                        [&](const Picture* picture) { return same(picture->request); });
+        if (loaded || std::any_of(missing.begin(), missing.end(), same)) continue;
+        missing.push_back(slot.request);
+        if (!slot.request.avatar &&
+            std::none_of(app->media.requests().begin(), app->media.requests().end(), same)) {
+            photoWaiting = true;
+        }
+    }
+    lvgl_unlock();
+    // Photos first: avatars are held back until their batch is done
+    std::stable_partition(missing.begin(), missing.end(), [](const PictureRequest& r) { return !r.avatar; });
+
+    if (app->media.isRunning()) {
+        if (app->media.isDone() || (runningIsWanted && !photoWaiting)) return;
+        // What is loading isn't shown anymore
+        app->media.cancel();
+    }
+    if (!missing.empty()) app->media.start(std::move(missing));
+}
+
+void storePosition(App* app) {
+    lvgl_lock();
+    const bool keep = signedIn(app) && !app->unsaved && !app->signingOut && !app->anchor.empty();
+    const std::string origin = app->credentials.origin;
+    const std::string anchor = app->anchor;
+    const std::string seen = app->seen.empty() ? anchor : app->seen;
+    const std::string version = app->markerVersion;
+    lvgl_unlock();
+    const std::string position = anchor + '\n' + version;
+    if (!keep || position == app->savedPosition) return;
+    if (savePosition(origin, anchor, seen, version)) app->savedPosition = position;
+}
+
 void handleActions(App* app) {
     lvgl_lock();
     tt::std::vector<Action> actions;
@@ -850,7 +1109,10 @@ void handleActions(App* app) {
         // These wait for tasks, so without the LVGL lock
         if (effects.cancel) app->worker.cancel();
         if (effects.stopCallback) app->callback.stop();
-        if (effects.removeStored) app->storageRemoved = removeCredentials();
+        if (effects.removeStored) {
+            app->storageRemoved = removeCredentials();
+            app->savedPosition.clear();
+        }
         std::string state;
         std::string redirectUri;
         if (effects.startSignIn) {
@@ -871,6 +1133,7 @@ void handleActions(App* app) {
         }
         lvgl_unlock();
     }
+    storePosition(app);
 }
 
 void handleResult(App* app) {
@@ -881,7 +1144,10 @@ void handleResult(App* app) {
     bool saved = false;
     const bool signInVerified = result.operation == Operation::Verify && result.error.empty() &&
                                 app->verifyPurpose == VerifyPurpose::SignIn;
-    if (signInVerified) saved = saveCredentials(result.credentials);
+    if (signInVerified) {
+        saved = saveCredentials(result.credentials);
+        app->savedPosition.clear();
+    }
     // A server that doesn't accept the local callback as a redirect URI: register again for the code alone
     const bool registerForCode = result.operation == Operation::Register && result.httpStatus == 422 &&
                                  !app->redirectUri.empty();
@@ -967,6 +1233,7 @@ void handleResult(App* app) {
                 clearDraft(app);
                 forgetAccountViews(app);
                 app->feed = Feed::Home;
+                resetPosition(app);
                 app->statuses.clear();
                 app->moreAvailable = false;
                 app->reachedLimit = false;
@@ -992,6 +1259,28 @@ void handleResult(App* app) {
         case Operation::Home:
             applyTimeline(app, result, changed);
             break;
+        case Operation::Upload: {
+            const bool wanted = app->sending;
+            app->sending = false;
+            if (!result.error.empty()) {
+                setNotice(app, "Not posted: " + result.error, true);
+                break;
+            }
+            for (auto& photo : app->draftPhotos) {
+                const bool uploaded = !photo.mediaId.empty() && photo.uploadedDescription == photo.description;
+                if (photo.path != app->runningFilePath || uploaded) continue;
+                photo.mediaId = result.mediaId;
+                photo.uploadedDescription = app->runningDescription;
+                break;
+            }
+            if (!wanted) break;
+            if (draftFingerprint(app) != app->sendingFor) {
+                setNotice(app, "Not posted: the draft changed while its photos uploaded. Press Send again.", true);
+                break;
+            }
+            startPost(app);
+            break;
+        }
         case Operation::Post:
             if (result.error.empty()) {
                 // A draft edited while the post was sent is not the post that was sent: it stays open
@@ -1124,6 +1413,7 @@ void handleResult(App* app) {
         updateNotice(app);
     }
     lvgl_unlock();
+    storePosition(app);
 }
 
 void handleCallback(App* app) {

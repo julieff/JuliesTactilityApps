@@ -6,8 +6,26 @@
 #include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/check.h>
+#include <tactility/device.h>
+#include <tactility/drivers/display.h>
 
 #include <memory>
+
+namespace {
+
+/** Whether the display has no useful shades, so that pictures need dithering */
+bool isBlackAndWhite() {
+    bool result = false;
+    device_for_each_of_type(&DISPLAY_TYPE, &result, [](Device* device, void* context) {
+        const DisplayColorFormat format = display_get_color_format(device);
+        *static_cast<bool*>(context) =
+            format == DISPLAY_COLOR_FORMAT_MONOCHROME || format == DISPLAY_COLOR_FORMAT_GRAYSCALE8;
+        return false;
+    });
+    return result;
+}
+
+}
 
 extern "C" {
 
@@ -24,7 +42,9 @@ int main(int argc, char* argv[]) {
     check(task_event_group_claim_bit(&eventGroup, &app->actionBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &resultBit) == ERROR_NONE);
     check(task_event_group_claim_bit(&eventGroup, &app->callbackBit) == ERROR_NONE);
+    check(task_event_group_claim_bit(&eventGroup, &app->mediaBit) == ERROR_NONE);
     app->worker.init(&eventGroup, resultBit);
+    app->media.init(&eventGroup, app->mediaBit, isBlackAndWhite());
 
     AppEventSubscription subscription {};
     check(app_event_subscribe(&subscription, &eventGroup) == ERROR_NONE);
@@ -40,6 +60,7 @@ int main(int argc, char* argv[]) {
         if ((flags & resultBit) != 0) mastodon::handleResult(app.get());
         if ((flags & app->callbackBit) != 0) mastodon::handleCallback(app.get());
         if ((flags & app->actionBit) != 0) mastodon::handleActions(app.get());
+        if ((flags & app->mediaBit) != 0) mastodon::updateMedia(app.get());
 
         AppEvent event {};
         while (app_event_poll(&subscription, &event) == ERROR_NONE) {
@@ -52,13 +73,17 @@ int main(int argc, char* argv[]) {
 
     // Stops a running request within about 200 ms, without the LVGL lock
     app->worker.cancel();
+    app->media.cancel();
     app->callback.stop();
+    mastodon::storePosition(app.get());
     // Waits for dialog results, which still push actions
     window_manager_remove(window);
+    mastodon::freePictures(app.get());
     check(app_event_unsubscribe(&subscription) == ERROR_NONE);
     task_event_group_release_bit(&eventGroup, app->actionBit);
     task_event_group_release_bit(&eventGroup, resultBit);
     task_event_group_release_bit(&eventGroup, app->callbackBit);
+    task_event_group_release_bit(&eventGroup, app->mediaBit);
     task_event_group_destruct(&eventGroup);
     return 0;
 }

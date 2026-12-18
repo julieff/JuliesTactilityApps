@@ -2,9 +2,14 @@
 #include "Text.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 
 namespace mastodon {
 namespace {
+
+constexpr size_t MAX_UPLOAD_SIZE = 4 * 1024 * 1024;
+constexpr const char* BOUNDARY = "TactilityMastodonUploadBoundary7MA4YWxk";
 
 std::string field(const char* key, const std::string& value) {
     return std::string(key) + "=" + formEncode(value);
@@ -29,6 +34,7 @@ bool needsToken(Operation operation) {
         case Operation::Vote:
         case Operation::Pin:
         case Operation::Unpin:
+        case Operation::Upload:
             return true;
         default:
             return false;
@@ -48,6 +54,7 @@ bool needsNewScope(Operation operation) {
         case Operation::Unblock:
         case Operation::Pin:
         case Operation::Unpin:
+        case Operation::Upload:
             return true;
         default:
             return false;
@@ -83,6 +90,160 @@ bool validStatusId(const std::string& id) {
     });
 }
 
+/** Appends the file of a photo to the body as the last part. @return an error, or nullptr */
+const char* appendPhoto(const std::string& path, std::string& body) {
+    FILE* file = fopen(path.c_str(), "rb");
+    if (file == nullptr) return "This photo could not be read";
+    long size = -1;
+    if (fseek(file, 0, SEEK_END) == 0) size = ftell(file);
+    if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
+        fclose(file);
+        return "This photo could not be read";
+    }
+    if (static_cast<size_t>(size) > MAX_UPLOAD_SIZE) {
+        fclose(file);
+        return "This photo is larger than 4 MB";
+    }
+    unsigned char magic[8] = {};
+    const size_t head = fread(magic, 1, sizeof(magic), file);
+    static constexpr unsigned char PNG[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n' };
+    const bool png = head == 8 && memcmp(magic, PNG, 8) == 0;
+    const bool jpeg = head >= 2 && magic[0] == 0xFF && magic[1] == 0xD8;
+    if (!png && !jpeg) {
+        fclose(file);
+        return "Only JPEG and PNG photos can be attached";
+    }
+    body += std::string("--") + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo." +
+            (png ? "png\"\r\nContent-Type: image/png" : "jpg\"\r\nContent-Type: image/jpeg") + "\r\n\r\n";
+    // Read straight into the body, so that the photo is in memory once
+    const size_t start = body.size();
+    body.reserve(start + static_cast<size_t>(size) + 128);
+    body.resize(start + static_cast<size_t>(size));
+    const bool read = fseek(file, 0, SEEK_SET) == 0 &&
+                      fread(&body[start], 1, static_cast<size_t>(size), file) == static_cast<size_t>(size);
+    fclose(file);
+    if (!read) return "This photo could not be read";
+    body += std::string("\r\n--") + BOUNDARY + "--\r\n";
+    return nullptr;
+}
+
+/** Takes the id of an uploaded photo, waiting until the server has processed it */
+void finishUpload(Http& http, const Job& job, const HttpResult& response, ApiResult& result) {
+    std::string id;
+    if (!jsonObjectString(response.body, "id", id) || !validStatusId(id)) {
+        result.error = "Invalid upload response";
+        return;
+    }
+    int status = response.status;
+    // 202 and 206 mean that the server is still working on it
+    for (int attempt = 0; status == 202 || status == 206; attempt++) {
+        if (attempt == 20) {
+            result.error = "The server took too long to process the photo";
+            return;
+        }
+        if (!http.wait(1500)) {
+            result.error = "Request cancelled";
+            return;
+        }
+        HttpResult check = http.request(job.credentials.origin, "/api/v1/media/" + id, "GET", job.credentials.token);
+        if (!check.error.empty()) {
+            result.error = check.error;
+            return;
+        }
+        status = check.status;
+    }
+    result.mediaId = std::move(id);
+}
+
+bool newerId(const std::string& id, const std::string& other) {
+    return id.size() != other.size() ? id.size() > other.size() : id > other;
+}
+
+/**
+ * Sets the position to resume at: the server's home marker when another app moved it, else the saved one.
+ * @return false when the server didn't answer
+ */
+bool resolvePosition(Http& http, Job& job, ApiResult& result) {
+    HttpResult response = http.request(job.credentials.origin, "/api/v1/markers?timeline[]=home", "GET",
+                                       job.credentials.token, "", "");
+    if (response.status == 0 && !response.error.empty()) {
+        result.error = response.error;
+        return false;
+    }
+    std::string id;
+    uint32_t number = 0;
+    if (response.error.empty() && parseHomeMarker(response.body, id, number) && validStatusId(id)) {
+        const std::string version = std::to_string(number);
+        // A position without a marker version can be newer than a marker that was set long ago
+        const bool moved = job.markerVersion.empty() ? job.anchor.empty() || newerId(id, job.anchor)
+                                                     : version != job.markerVersion;
+        if (moved) {
+            job.anchor = id;
+            if (job.seen.empty() || newerId(id, job.seen)) job.seen = id;
+        }
+        job.markerVersion = version;
+    }
+    result.anchor = job.anchor;
+    result.seen = job.seen;
+    result.markerVersion = job.markerVersion;
+    return true;
+}
+
+/** The home timeline around a saved post, or above a loaded one */
+void executeHomeWindow(Http& http, const Job& job, ApiResult& result) {
+    const std::string& minId = job.minId.empty() ? job.anchor : job.minId;
+    if (!validStatusId(minId)) {
+        result.error = "Invalid timeline position";
+        return;
+    }
+    const std::string base = "/api/v1/timelines/home?limit=" + std::to_string(TIMELINE_PAGE);
+    auto load = [&](const std::string& query, tt::std::vector<Status>& statuses, size_t& received, std::string& last,
+                    std::string* first) {
+        HttpResult response = http.request(job.credentials.origin, base + query, "GET", job.credentials.token, "", "");
+        result.httpStatus = response.status;
+        if (!response.error.empty()) {
+            result.error = response.error;
+            return false;
+        }
+        return parseTimeline(response.body, statuses, result.error, received, last, first);
+    };
+
+    tt::std::vector<Status> newer;
+    size_t newerReceived = 0;
+    std::string oldestNewer, newestNewer;
+    if (!load("&" + field("min_id", minId), newer, newerReceived, oldestNewer, &newestNewer)) return;
+    result.newerAvailable = newerReceived >= TIMELINE_PAGE;
+    result.newerCursor = std::move(newestNewer);
+    if (!job.minId.empty()) {
+        result.statuses = std::move(newer);
+        result.received = newerReceived;
+        return;
+    }
+    if (newerReceived == 0) {
+        load("", result.statuses, result.received, result.nextCursor, nullptr);
+        return;
+    }
+    if (!validStatusId(oldestNewer)) {
+        result.error = "Invalid timeline position";
+        return;
+    }
+    // max_id is exclusive, so the page below the oldest newer post starts with the saved one
+    tt::std::vector<Status> older;
+    if (!load("&" + field("max_id", oldestNewer), older, result.received, result.nextCursor, nullptr)) return;
+    result.newPosts = newer.size();
+    result.statuses = std::move(newer);
+    for (auto& status : older) result.statuses.push_back(std::move(status));
+    if (job.seen.empty()) return;
+    result.unseen = newerId(result.newerCursor, job.seen);
+    if (!result.unseen && result.newerAvailable) {
+        // The loaded posts were all seen, so only the newest one tells whether more arrived
+        tt::std::vector<Status> newest;
+        size_t received = 0;
+        std::string last, first;
+        if (load("", newest, received, last, &first)) result.unseen = received > 0 && newerId(first, job.seen);
+    }
+}
+
 }
 
 std::string authorizationUrl(const Credentials& credentials, const std::string& challenge,
@@ -94,6 +255,10 @@ std::string authorizationUrl(const Credentials& credentials, const std::string& 
                       "&code_challenge_method=S256";
     if (!state.empty()) url += "&" + field("state", state);
     return url;
+}
+
+bool isNewerId(const std::string& id, const std::string& other) {
+    return newerId(id, other);
 }
 
 ApiResult execute(Http& http, const Job& job) {
@@ -113,7 +278,16 @@ ApiResult execute(Http& http, const Job& job) {
         return result;
     }
 
-    std::string path, body;
+    if (job.operation == Operation::Home) {
+        Job home = job;
+        if (home.resume && !resolvePosition(http, home, result)) return result;
+        if (!(home.anchor.empty() && home.minId.empty())) {
+            executeHomeWindow(http, home, result);
+            return result;
+        }
+    }
+
+    std::string path, body, contentType;
     const char* method = "GET";
     std::string token;
     switch (job.operation) {
@@ -159,8 +333,12 @@ ApiResult execute(Http& http, const Job& job) {
             token = job.credentials.token;
             break;
         case Operation::Post:
-            if (job.text.empty()) {
+            if (job.text.empty() && job.mediaIds.empty()) {
                 result.error = "Write something first";
+                return result;
+            }
+            if (!std::all_of(job.mediaIds.begin(), job.mediaIds.end(), validStatusId)) {
+                result.error = "Invalid photo";
                 return result;
             }
             if (!job.statusId.empty() && !validStatusId(job.statusId)) {
@@ -180,7 +358,24 @@ ApiResult execute(Http& http, const Job& job) {
                 }
                 body += "&" + field("visibility", job.visibility);
             }
+            for (const auto& id : job.mediaIds) body += "&" + field("media_ids[]", id);
+            if (!job.mediaIds.empty() && !job.spoiler.empty()) body += "&sensitive=true";
             break;
+        case Operation::Upload: {
+            method = "POST";
+            path = "/api/v2/media";
+            token = job.credentials.token;
+            contentType = std::string("multipart/form-data; boundary=") + BOUNDARY;
+            if (!job.description.empty()) {
+                body = std::string("--") + BOUNDARY +
+                       "\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\n" + job.description + "\r\n";
+            }
+            if (const char* error = appendPhoto(job.filePath, body)) {
+                result.error = error;
+                return result;
+            }
+            break;
+        }
         case Operation::Favourite:
         case Operation::Boost:
             if (!validStatusId(job.statusId)) {
@@ -283,7 +478,7 @@ ApiResult execute(Http& http, const Job& job) {
             break;
     }
 
-    HttpResult response = http.request(origin, path, method, token, body, job.idempotencyKey);
+    HttpResult response = http.request(origin, path, method, token, body, job.idempotencyKey, contentType);
     result.httpStatus = response.status;
     result.uncertain = response.uncertain;
     if (!response.error.empty()) {
@@ -352,6 +547,9 @@ ApiResult execute(Http& http, const Job& job) {
             }
             break;
         }
+        case Operation::Upload:
+            finishUpload(http, job, response, result);
+            break;
         case Operation::Favourite:
         case Operation::Boost:
         case Operation::Revoke:

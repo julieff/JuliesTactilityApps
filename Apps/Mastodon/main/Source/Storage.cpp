@@ -18,12 +18,13 @@ namespace {
 constexpr const char* APP_ID = "julieff.mastodon";
 constexpr uint32_t MAX_FIELD = 1024;
 constexpr char MAGIC[] = "MST1";
+constexpr const char* POSITION_FILE = "position.dat";
 
-bool paths(std::string& path, std::string& temporary, bool create) {
+bool paths(std::string& path, std::string& temporary, bool create, const char* name = "credentials.dat") {
     char directory[256];
     char file[256];
     if (app_paths_get_user_data_directory(APP_ID, directory, sizeof(directory)) != ERROR_NONE ||
-        app_paths_get_user_data_path(APP_ID, "credentials.dat", file, sizeof(file)) != ERROR_NONE) return false;
+        app_paths_get_user_data_path(APP_ID, name, file, sizeof(file)) != ERROR_NONE) return false;
     const std::string dir = directory;
     if (create) {
         for (size_t i = 1; i <= dir.size(); ++i) {
@@ -101,8 +102,46 @@ bool saveCredentials(const Credentials& credentials) {
     return ok;
 }
 
+bool loadPosition(const std::string& origin, std::string& id, std::string& seen, std::string& markerVersion) {
+    std::string path, temporary;
+    if (!paths(path, temporary, false, POSITION_FILE)) return false;
+    FILE* file = fopen(path.c_str(), "rb");
+    if (file == nullptr) return false;
+    std::string savedOrigin, savedId, savedSeen, savedVersion;
+    bool ok = readField(file, savedOrigin) && readField(file, savedId) && readField(file, savedSeen);
+    if (ok) {
+        const int next = fgetc(file);
+        if (next != EOF) ok = ungetc(next, file) != EOF && readField(file, savedVersion) && fgetc(file) == EOF;
+    }
+    if (ferror(file)) ok = false;
+    fclose(file);
+    if (!ok || savedOrigin != origin) return false;
+    id = std::move(savedId);
+    seen = std::move(savedSeen);
+    markerVersion = std::move(savedVersion);
+    return true;
+}
+
+bool savePosition(const std::string& origin, const std::string& id, const std::string& seen,
+                  const std::string& markerVersion) {
+    std::string path, temporary;
+    if (!paths(path, temporary, true, POSITION_FILE)) return false;
+    FILE* file = fopen(temporary.c_str(), "wb");
+    if (file == nullptr) return false;
+    bool ok = writeField(file, origin) && writeField(file, id) && writeField(file, seen) &&
+              (markerVersion.empty() || writeField(file, markerVersion));
+    if (ok) ok = fflush(file) == 0 && fsync(fileno(file)) == 0;
+    if (fclose(file) != 0) ok = false;
+    if (ok) ok = rename(temporary.c_str(), path.c_str()) == 0;
+    if (!ok) remove(temporary.c_str());
+    return ok;
+}
+
 bool removeCredentials() {
     std::string path, temporary;
+    if (!paths(path, temporary, false, POSITION_FILE)) return false;
+    remove(temporary.c_str());
+    remove(path.c_str());
     if (!paths(path, temporary, false)) return false;
     if (remove(temporary.c_str()) != 0 && errno != ENOENT) return false;
     return remove(path.c_str()) == 0 || errno == ENOENT;
