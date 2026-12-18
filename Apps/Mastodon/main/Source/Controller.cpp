@@ -347,7 +347,7 @@ void pump(App* app) {
         app->runningCursor = job.cursor;
         app->runningMinId = job.minId;
         app->runningStatusId = job.statusId;
-        app->runningFilePath = job.filePath;
+        app->runningPhotoId = job.photoId;
         app->runningDescription = job.description;
         app->runningUndo = job.undo;
         if (app->worker.start(std::move(job))) {
@@ -489,6 +489,7 @@ void startPost(App* app) {
         upload.operation = Operation::Upload;
         upload.credentials = app->credentials;
         upload.filePath = photo.path;
+        upload.photoId = photo.id;
         upload.description = photo.description;
         app->queue.push_back(std::move(upload));
         app->sending = true;
@@ -730,8 +731,11 @@ Effects apply(App* app, const Action& action, bool& changed) {
             const auto found = std::find_if(app->draftPhotos.begin(), app->draftPhotos.end(), [&](const DraftPhoto& photo) {
                 return photo.id == static_cast<uint32_t>(action.value);
             });
-            if (app->sending || (app->busy && app->busyOperation == Operation::Post) ||
-                found == app->draftPhotos.end()) {
+            // A post that waits or is underway already names its photos
+            const bool posting = (app->busy && app->busyOperation == Operation::Post) ||
+                                 std::any_of(app->queue.begin(), app->queue.end(),
+                                             [](const Job& job) { return job.operation == Operation::Post; });
+            if (app->sending || posting || found == app->draftPhotos.end()) {
                 changed = false;
                 break;
             }
@@ -897,14 +901,13 @@ void finishSignOut(App* app, const ApiResult& result, bool removed) {
     clearDraft(app);
     app->feed = Feed::Home;
     app->view = View::SignIn;
-    if (!removed) {
-        setNotice(app, "Signed out, but not all saved data could be deleted from this device", true);
-    } else if (!result.error.empty()) {
-        setNotice(app, "Signed out on this device, but the server did not confirm that the token was revoked (" +
-                           result.error + "). Revoke \"" + CLIENT_NAME + "\" in your account's settings.", true);
-    } else {
-        setNotice(app, "Signed out", false);
+    std::string problems;
+    if (!removed) problems = " Not all saved data could be deleted from this device.";
+    if (!result.error.empty()) {
+        problems += " The server did not confirm that the token was revoked (" + result.error + "). Revoke \"" +
+                    CLIENT_NAME + "\" in your account's settings.";
     }
+    setNotice(app, problems.empty() ? "Signed out" : "Signed out." + problems, !problems.empty());
 }
 
 /** Where a home timeline that replaced the shown one starts */
@@ -1288,7 +1291,7 @@ void handleResult(App* app) {
             }
             for (auto& photo : app->draftPhotos) {
                 const bool uploaded = !photo.mediaId.empty() && photo.uploadedDescription == photo.description;
-                if (photo.path != app->runningFilePath || uploaded) continue;
+                if (photo.id != app->runningPhotoId || uploaded) continue;
                 photo.mediaId = result.mediaId;
                 photo.uploadedDescription = app->runningDescription;
                 break;

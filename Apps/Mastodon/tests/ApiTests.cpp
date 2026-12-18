@@ -240,6 +240,13 @@ int main() {
     responses.push_back(ok("[" + post("103") + "," + post("102") + "," + post("101") + "]"));
     responses.push_back(ok("[" + post("100") + "]"));
     assert(execute(http, job).unseen);
+    // A failed look at the newest post keeps the loaded pages
+    job.seen = "220";
+    responses.push_back(ok(full + "]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    responses.push_back(failed(500, "HTTP 500", false));
+    result = execute(http, job);
+    assert(result.error.empty() && result.statuses.size() == 21 && !result.unseen);
     job.seen.clear();
 
     responses.push_back(failed(500, "HTTP 500", false));

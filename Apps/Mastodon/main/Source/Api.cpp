@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace mastodon {
@@ -117,7 +118,15 @@ const char* appendPhoto(const std::string& path, std::string& body) {
             (png ? "png\"\r\nContent-Type: image/png" : "jpg\"\r\nContent-Type: image/jpeg") + "\r\n\r\n";
     // Read straight into the body, so that the photo is in memory once
     const size_t start = body.size();
-    body.reserve(start + static_cast<size_t>(size) + 128);
+    const size_t needed = start + static_cast<size_t>(size) + 128;
+    // A failed allocation of std::string aborts, so it is tried first. volatile keeps the compiler from removing this.
+    void* volatile trial = std::malloc(needed + 1);
+    if (trial == nullptr) {
+        fclose(file);
+        return "Not enough memory to upload this photo";
+    }
+    std::free(trial);
+    body.reserve(needed);
     body.resize(start + static_cast<size_t>(size));
     const bool read = fseek(file, 0, SEEK_SET) == 0 &&
                       fread(&body[start], 1, static_cast<size_t>(size), file) == static_cast<size_t>(size);
@@ -243,7 +252,12 @@ void executeHomeWindow(Http& http, const Job& job, ApiResult& result) {
         tt::std::vector<Status> newest;
         size_t received = 0;
         std::string last, first;
-        if (load("", newest, received, last, &first)) result.unseen = received > 0 && newerId(first, job.seen);
+        if (load("", newest, received, last, &first)) {
+            result.unseen = received > 0 && newerId(first, job.seen);
+        } else {
+            // The indicator is optional, the loaded pages are shown without it
+            result.error.clear();
+        }
     }
 }
 

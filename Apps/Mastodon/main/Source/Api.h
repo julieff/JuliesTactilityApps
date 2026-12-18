@@ -50,6 +50,8 @@ struct Job {
     /** Upload: the photo on the device, and its description (alt text) */
     std::string filePath;
     std::string description;
+    /** Upload: names the photo of the draft */
+    uint32_t photoId = 0;
     /** Post: the uploaded photos */
     tt::std::vector<std::string> mediaIds;
     /**

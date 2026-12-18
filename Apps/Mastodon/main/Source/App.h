@@ -102,7 +102,7 @@ struct App {
     std::string runningCursor;
     std::string runningMinId;
     std::string runningStatusId;
-    std::string runningFilePath;
+    uint32_t runningPhotoId = 0;
     std::string runningDescription;
     bool runningUndo = false;
 
