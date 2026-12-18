@@ -5234,6 +5234,7 @@ static int stbi__expand_png_palette(stbi__png * a, stbi_uc * palette, int len, i
     if(pal_img_n == 3) {
         for(i = 0; i < pixel_count; ++i) {
             int n = orig[i] * 4;
+            if (orig[i] >= len) { STBI_FREE(temp_out); return stbi__err("bad palette index", "Corrupt PNG"); }
             p[0] = palette[n  ];
             p[1] = palette[n + 1];
             p[2] = palette[n + 2];
@@ -5243,6 +5244,7 @@ static int stbi__expand_png_palette(stbi__png * a, stbi_uc * palette, int len, i
     else {
         for(i = 0; i < pixel_count; ++i) {
             int n = orig[i] * 4;
+            if (orig[i] >= len) { STBI_FREE(temp_out); return stbi__err("bad palette index", "Corrupt PNG"); }
             p[0] = palette[n  ];
             p[1] = palette[n + 1];
             p[2] = palette[n + 2];
@@ -5252,8 +5254,6 @@ static int stbi__expand_png_palette(stbi__png * a, stbi_uc * palette, int len, i
     }
     STBI_FREE(a->out);
     a->out = temp_out;
-
-    STBI_NOTUSED(len);
 
     return 1;
 }

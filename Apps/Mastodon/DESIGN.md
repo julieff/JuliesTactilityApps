@@ -26,6 +26,7 @@ A post is held in the timeline, the pinned and profile lists, the search results
 
 - `App::anchor` is the cursor id of the topmost visible home row. The list's scroll event updates it, `renderTimeline()` scrolls back to it, and `storePosition()` saves it from the app task.
 - A home timeline loaded while no posts are shown resumes at the anchor: one request with `min_id` for the posts right above it and one with `max_id` for the page that starts with it. This works however many posts arrived since.
+- The saved position belongs to a server origin and a client id, so another sign-in doesn't resume it.
 - Before resuming, the worker reads the server's home marker (`/api/v1/markers`). The marker replaces the saved position when its `version` differs from the one last read, also when it moved back. A marker that can't be read is ignored. The marker is never written: the official Android app writes it but doesn't read it.
 - A home timeline loaded while posts are shown (Refresh, the pop-up with a gap above the loaded posts) starts at the newest post.
 

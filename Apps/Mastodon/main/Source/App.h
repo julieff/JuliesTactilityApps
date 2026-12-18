@@ -32,6 +32,8 @@ enum class StatusList { Timeline, Pinned, Profile, Search };
 
 /** A photo of the draft */
 struct DraftPhoto {
+    /** Names the photo in actions */
+    uint32_t id = 0;
     std::string path;
     std::string description;
     /** Set once the photo is uploaded, together with the description that was sent with it */
@@ -153,9 +155,10 @@ struct App {
     std::string seen;
     /** The version of the server's home marker when it was last read */
     std::string markerVersion;
-    /** The anchor that was last handed to the app task to save */
+    /** The anchor and the seen post that were last handed to the app task to save */
     std::string reportedAnchor;
-    /** The anchor and the marker version as they are on the device. Belongs to the app task. */
+    std::string reportedSeen;
+    /** The anchor, the seen post and the marker version as they are on the device. Belongs to the app task. */
     std::string savedPosition;
     /** Posts arrived above the resumed position and the newest wasn't reached yet */
     bool newPosts = false;
@@ -213,6 +216,7 @@ struct App {
     std::string draftKeyFor;
     View composeReturn = View::Timeline;
     tt::std::vector<DraftPhoto> draftPhotos;
+    uint32_t nextPhotoId = 0;
     /** Send was pressed, and the post follows once its photos are uploaded */
     bool sending = false;
     /** The draft as it was when Send was pressed */

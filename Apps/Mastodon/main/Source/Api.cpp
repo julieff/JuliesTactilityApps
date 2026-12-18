@@ -220,7 +220,10 @@ void executeHomeWindow(Http& http, const Job& job, ApiResult& result) {
         return;
     }
     if (newerReceived == 0) {
-        load("", result.statuses, result.received, result.nextCursor, nullptr);
+        std::string first;
+        if (load("", result.statuses, result.received, result.nextCursor, &first) && !job.seen.empty()) {
+            result.unseen = result.received > 0 && newerId(first, job.seen);
+        }
         return;
     }
     if (!validStatusId(oldestNewer)) {

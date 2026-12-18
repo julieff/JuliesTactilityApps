@@ -32,10 +32,16 @@ void resetPosition(App* app) {
     app->seen.clear();
     app->markerVersion.clear();
     app->reportedAnchor.clear();
+    app->reportedSeen.clear();
     app->newPosts = false;
     app->newerAvailable = false;
     app->newerCursor.clear();
     app->renderedIds.clear();
+}
+
+/** Every sign-in registers a client of its own, so a position is not resumed by another account of the server */
+std::string positionOwner(const Credentials& credentials) {
+    return credentials.origin + '\n' + credentials.clientId;
 }
 
 void setNotice(App* app, std::string text, bool error) {
@@ -375,6 +381,7 @@ void onPhotoPicked(const char* const* paths, uint32_t count, void* userData) {
                      app->draftPhotos.size() < MAX_POST_PHOTOS;
     if (add) {
         DraftPhoto photo;
+        photo.id = ++app->nextPhotoId;
         photo.path = paths[0];
         app->draftPhotos.push_back(std::move(photo));
     }
@@ -719,15 +726,19 @@ Effects apply(App* app, const Action& action, bool& changed) {
             clearNotice(app);
             pickPhoto(app);
             break;
-        case ActionType::RemovePhoto:
+        case ActionType::RemovePhoto: {
+            const auto found = std::find_if(app->draftPhotos.begin(), app->draftPhotos.end(), [&](const DraftPhoto& photo) {
+                return photo.id == static_cast<uint32_t>(action.value);
+            });
             if (app->sending || (app->busy && app->busyOperation == Operation::Post) ||
-                static_cast<size_t>(action.value) >= app->draftPhotos.size()) {
+                found == app->draftPhotos.end()) {
                 changed = false;
                 break;
             }
-            app->draftPhotos.erase(app->draftPhotos.begin() + action.value);
+            app->draftPhotos.erase(found);
             clearNotice(app);
             break;
+        }
         case ActionType::ShowSettings:
             if (!signedIn(app)) break;
             navigate(app, View::Settings);
@@ -887,7 +898,7 @@ void finishSignOut(App* app, const ApiResult& result, bool removed) {
     app->feed = Feed::Home;
     app->view = View::SignIn;
     if (!removed) {
-        setNotice(app, "Signed out, but the saved token could not be deleted from this device", true);
+        setNotice(app, "Signed out, but not all saved data could be deleted from this device", true);
     } else if (!result.error.empty()) {
         setNotice(app, "Signed out on this device, but the server did not confirm that the token was revoked (" +
                            result.error + "). Revoke \"" + CLIENT_NAME + "\" in your account's settings.", true);
@@ -941,6 +952,14 @@ void applyNewerPosts(App* app, ApiResult& result) {
         app->moreAvailable = true;
         app->reachedLimit = false;
         app->olderCursor = app->statuses.back().cursorId;
+        // A saved post that was cut off is replaced by the nearest one that is kept
+        const bool kept = std::any_of(app->statuses.begin(), app->statuses.end(),
+                                      [&](const Status& status) { return status.cursorId == app->anchor; });
+        if (!kept) {
+            app->focusedRow = static_cast<int32_t>(app->statuses.size()) - 1;
+            app->anchor = app->statuses.back().cursorId;
+            app->anchorOffset = 0;
+        }
     }
 }
 
@@ -990,9 +1009,10 @@ void startApp(App* app) {
             app->serverInput = host(saved.origin);
             app->view = View::Timeline;
             app->feed = Feed::Home;
-            loadPosition(saved.origin, app->anchor, app->seen, app->markerVersion);
-            app->savedPosition = app->anchor + '\n' + app->markerVersion;
+            loadPosition(positionOwner(saved), app->anchor, app->seen, app->markerVersion);
+            app->savedPosition = app->anchor + '\n' + app->seen + '\n' + app->markerVersion;
             app->reportedAnchor = app->anchor;
+            app->reportedSeen = app->seen;
             app->verifyPurpose = VerifyPurpose::Startup;
             Job verify;
             verify.operation = Operation::Verify;
@@ -1083,14 +1103,14 @@ void updateMedia(App* app) {
 void storePosition(App* app) {
     lvgl_lock();
     const bool keep = signedIn(app) && !app->unsaved && !app->signingOut && !app->anchor.empty();
-    const std::string origin = app->credentials.origin;
+    const std::string owner = positionOwner(app->credentials);
     const std::string anchor = app->anchor;
     const std::string seen = app->seen.empty() ? anchor : app->seen;
     const std::string version = app->markerVersion;
     lvgl_unlock();
-    const std::string position = anchor + '\n' + version;
+    const std::string position = anchor + '\n' + seen + '\n' + version;
     if (!keep || position == app->savedPosition) return;
-    if (savePosition(origin, anchor, seen, version)) app->savedPosition = position;
+    if (savePosition(owner, anchor, seen, version)) app->savedPosition = position;
 }
 
 void handleActions(App* app) {

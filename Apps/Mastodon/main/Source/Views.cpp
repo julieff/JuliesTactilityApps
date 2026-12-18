@@ -323,8 +323,9 @@ void onTimelineScrolled(lv_event_t* event) {
 
 void onTimelineScrollEnd(lv_event_t* event) {
     auto* app = appOf(event);
-    if (app->anchor == app->reportedAnchor) return;
+    if (app->anchor == app->reportedAnchor && app->seen == app->reportedSeen) return;
     app->reportedAnchor = app->anchor;
+    app->reportedSeen = app->seen;
     pushAction(app, ActionType::PositionChanged);
 }
 
@@ -346,6 +347,7 @@ void onNewPostsClicked(lv_event_t* event) {
         app->anchorOffset = 0;
         app->seen = app->anchor;
         app->reportedAnchor = app->anchor;
+        app->reportedSeen = app->seen;
         pushAction(app, ActionType::PositionChanged);
     }
 }
@@ -731,7 +733,7 @@ void renderCompose(App* app) {
         app->descriptionFields.push_back(
             createInput(app, page, photo.description.c_str(), "Describe this photo (optional)", 1000, true));
         auto* remove = createButton(app, page, LV_SYMBOL_CLOSE " Remove photo", onRemovePhotoClicked);
-        setValue(remove, static_cast<int32_t>(i));
+        setValue(remove, static_cast<int32_t>(photo.id));
         lv_obj_set_width(remove, LV_PCT(100));
     }
     if (app->draftPhotos.size() < MAX_POST_PHOTOS) {

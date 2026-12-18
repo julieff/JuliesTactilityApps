@@ -20,10 +20,10 @@ bool removeCredentials();
 /**
  * The home timeline post to resume at, the newest post that was seen, and the version of the server's marker
  * when it was last read (empty when it never was).
- * @return whether a position is saved for the server
+ * @return whether a position is saved for the owner, which names one sign-in
  */
-bool loadPosition(const std::string& origin, std::string& id, std::string& seen, std::string& markerVersion);
-bool savePosition(const std::string& origin, const std::string& id, const std::string& seen,
+bool loadPosition(const std::string& owner, std::string& id, std::string& seen, std::string& markerVersion);
+bool savePosition(const std::string& owner, const std::string& id, const std::string& seen,
                   const std::string& markerVersion);
 
 }

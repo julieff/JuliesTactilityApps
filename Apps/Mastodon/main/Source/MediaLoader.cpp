@@ -20,6 +20,7 @@ constexpr size_t MAX_FILE_SIZE = 2 * 1024 * 1024;
 
 constexpr const char* NETWORK_ERROR = "Couldn't download this picture";
 constexpr const char* FORMAT_ERROR = "This picture's format isn't supported";
+constexpr const char* DECODE_ERROR = "Couldn't decode this picture";
 constexpr const char* SIZE_ERROR = "This picture is too large for this device";
 
 /** A growing buffer in external memory */
@@ -152,7 +153,7 @@ PictureResult MediaLoader::load(const PictureRequest& request) {
     fitPicture(info.width, info.height, request.maxWidth, request.maxHeight, width, height);
     web::Bitmap bitmap;
     if (!web::decodeImage(file.data, file.size, width, height, bitmap)) {
-        result.error = SIZE_ERROR;
+        result.error = DECODE_ERROR;
         return result;
     }
     result.width = width;
@@ -193,13 +194,16 @@ int32_t MediaLoader::threadMain(void* context) {
 tt::std::vector<PictureResult> MediaLoader::take() {
     tt::std::vector<PictureResult> ready;
     std::lock_guard<std::mutex> lock(mutex);
-    // Avatars wait for the end of their batch
-    if (thread != nullptr && !done.load()) {
-        for (const auto& result : results) {
-            if (result.request.avatar) return ready;
-        }
+    if (thread == nullptr || done.load()) {
+        ready.swap(results);
+        return ready;
     }
-    ready.swap(results);
+    // Avatars wait for the end of their batch
+    tt::std::vector<PictureResult> waiting;
+    for (auto& result : results) {
+        (result.request.avatar ? waiting : ready).push_back(std::move(result));
+    }
+    results.swap(waiting);
     return ready;
 }
 

@@ -2,7 +2,9 @@
 #include "../main/Source/Api.h"
 
 #include <cassert>
+#include <cstdlib>
 #include <deque>
+#include <unistd.h>
 
 namespace {
 
@@ -197,6 +199,17 @@ int main() {
     assert(result.error.empty() && requests.size() == sent + 2);
     assert(requests.back().path == "/api/v1/timelines/home?limit=20");
     assert(!result.newPosts && !result.newerAvailable && result.statuses.size() == 1);
+    assert(!result.unseen);
+
+    // The newest page can hold posts that arrived after the request above the saved one
+    job.seen = "100";
+    responses.push_back(ok("[]"));
+    responses.push_back(ok("[" + post("101") + "," + post("100") + "]"));
+    assert(execute(http, job).unseen);
+    responses.push_back(ok("[]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    assert(!execute(http, job).unseen);
+    job.seen.clear();
 
     // A full page above the saved post means there can be more above it
     std::string full = "[" + post("220");
@@ -332,8 +345,12 @@ int main() {
     assert(responses.empty());
 
     // Uploading a photo: a multipart body with the description and the file
-    const auto fileWith = [](const std::string& bytes) {
-        const std::string name = "/tmp/mastodon-api-test-upload";
+    char uploadPath[] = "/tmp/mastodon-api-test-XXXXXX";
+    const int descriptor = mkstemp(uploadPath);
+    assert(descriptor >= 0);
+    close(descriptor);
+    const auto fileWith = [&](const std::string& bytes) {
+        const std::string name = uploadPath;
         FILE* file = fopen(name.c_str(), "wb");
         assert(file != nullptr && fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size());
         fclose(file);
