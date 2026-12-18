@@ -123,6 +123,65 @@ int main() {
                                    nextCursor));
     assert(!statuses[0].hasPoll);
 
+    // Attachments: the preview picture, its size and the description. Only https addresses are kept.
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"media_attachments":[
+        {"id":"m1","type":"image","url":"https://files.example/o.jpg","preview_url":"https://files.example/s.jpg",
+         "description":"An orange sky","meta":{"original":{"width":4000,"height":3000},"small":{"width":640,"height":480,"size":"640x480","aspect":1.33},"focus":{"x":0.5,"y":-0.2}}},
+        {"type":"video","url":"https://files.example/v.mp4","preview_url":"http://files.example/p.png","description":null,"meta":null},
+        {"type":"image","url":"https://files.example/only.png","preview_url":null},
+        {"type":"audio","url":"https://files.example/a.mp3","preview_url":null,"description":"A song"},
+        {"type":"image","preview_url":"https://files.example/fifth.jpg"}]}])", statuses, error, received, nextCursor));
+    assert(statuses[0].hasMedia && statuses[0].media.size() == 4);
+    assert(statuses[0].media[0].type == "image" && statuses[0].media[0].previewUrl == "https://files.example/s.jpg");
+    assert(statuses[0].media[0].description == "An orange sky");
+    assert(statuses[0].media[0].width == 640 && statuses[0].media[0].height == 480);
+    assert(statuses[0].media[1].type == "video" && statuses[0].media[1].previewUrl.empty());
+    assert(statuses[0].media[2].previewUrl == "https://files.example/only.png");
+    assert(statuses[0].media[3].previewUrl.empty() && statuses[0].media[3].description == "A song");
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"media_attachments":[]}])", statuses, error,
+                                   received, nextCursor));
+    assert(!statuses[0].hasMedia && statuses[0].media.empty());
+    assert(!mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"media_attachments":[7]}])", statuses, error,
+                                    received, nextCursor));
+
+    // A "blur" filter is about the media, also on the boost of a post
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a"},"filtered":[{"filter":{"title":"x","filter_action":"blur"}}]},
+        {"id":"2","account":{"acct":"b"},"filtered":[{"filter":{"title":"x","filter_action":"blur"}}],
+         "reblog":{"id":"3","account":{"acct":"c"}}}])", statuses, error, received, nextCursor));
+    assert(statuses[0].blurred && !statuses[0].filtered && statuses[1].blurred);
+
+    // When media may be loaded
+    mastodon::Status plain;
+    assert(mastodon::mediaAllowed(plain, false, false));
+    mastodon::Status sensitive;
+    sensitive.sensitive = true;
+    assert(!mastodon::mediaAllowed(sensitive, false, false) && mastodon::mediaAllowed(sensitive, false, true));
+    mastodon::Status blurred;
+    blurred.blurred = true;
+    assert(!mastodon::mediaAllowed(blurred, false, false) && mastodon::mediaAllowed(blurred, false, true));
+    mastodon::Status warned;
+    warned.spoiler = "food";
+    warned.sensitive = true;
+    assert(!mastodon::mediaAllowed(warned, false, false) && !mastodon::mediaAllowed(warned, false, true));
+    assert(mastodon::mediaAllowed(warned, true, false));
+    warned.blurred = true;
+    assert(!mastodon::mediaAllowed(warned, true, false) && mastodon::mediaAllowed(warned, true, true));
+    mastodon::Status filteredPost;
+    filteredPost.filtered = true;
+    assert(!mastodon::mediaAllowed(filteredPost, false, true) && mastodon::mediaAllowed(filteredPost, true, false));
+
+    // Profile pictures: of the author, for a boost of the original author
+    assert(mastodon::parseTimeline(R"([{"id":"1","account":{"acct":"a","avatar_static":"https://files.example/a.png"}},
+        {"id":"2","account":{"acct":"b","avatar_static":"https://files.example/b.png"},
+         "reblog":{"id":"3","account":{"acct":"c","avatar_static":"https://files.example/c.png"}}},
+        {"id":"4","account":{"acct":"d","avatar_static":"javascript:alert"}},
+        {"id":"5","account":{"acct":"e","avatar_static":null}}])", statuses, error, received, nextCursor));
+    assert(statuses[0].avatarUrl == "https://files.example/a.png" && statuses[1].avatarUrl == "https://files.example/c.png");
+    assert(statuses[2].avatarUrl.empty() && statuses[3].avatarUrl.empty());
+    mastodon::Profile pictured;
+    assert(mastodon::parseProfile(R"({"id":"9","acct":"x","avatar_static":"https://files.example/x.jpg"})", pictured));
+    assert(pictured.avatarUrl == "https://files.example/x.jpg");
+
     mastodon::Poll poll;
     assert(mastodon::parsePoll(R"({"id":"p","voted":true,"votes_count":2,"options":[{"title":"A","votes_count":2}],
         "own_votes":[0]})", poll));

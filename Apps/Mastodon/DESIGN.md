@@ -22,6 +22,28 @@ A post is held in the timeline, the pinned and profile lists, the search results
 - Compose returns through `composeReturn`, not the history.
 - `forgetAccountViews()` runs on sign-in, sign-out and a server change.
 
+## Home timeline position
+
+- `App::anchor` is the cursor id of the topmost visible home row. The list's scroll event updates it, `renderTimeline()` scrolls back to it, and `storePosition()` saves it from the app task.
+- A home timeline loaded while no posts are shown resumes at the anchor: one request with `min_id` for the posts right above it and one with `max_id` for the page that starts with it. This works however many posts arrived since.
+- The saved position belongs to a server origin and a client id, so another sign-in doesn't resume it.
+- Before resuming, the worker reads the server's home marker (`/api/v1/markers`). The marker replaces the saved position when its `version` differs from the one last read, also when it moved back. A marker that can't be read is ignored. The marker is never written: the official Android app writes it but doesn't read it.
+- A home timeline loaded while posts are shown (Refresh, the pop-up with a gap above the loaded posts) starts at the newest post.
+
+## Pictures
+
+- `MediaLoader` downloads and decodes on its own thread with its own HTTP client, without the token, so API jobs don't wait for pictures.
+- Rendering only creates fixed-size `PictureSlot`s. `updateMedia()` on the app task decides what to load from the slots that exist, and `fillPictureSlots()` puts finished pictures into them without re-rendering, so scroll and focus stay.
+- A photo is requested only for the opened post and only if `mediaAllowed()` says so. A batch that is no longer wanted is cancelled. Avatars are handed over once per batch, to get one e-paper refresh.
+- LVGL images point into the pixels of a `Picture`. Pixels are freed only after the widgets that use them are deleted: `dropUnusedPictures()` runs after a render, and `freePictures()` after the window is removed.
+- On monochrome and grayscale displays pictures are dithered to black and white at their display size. LVGL must not rescale them.
+
+## Attaching photos
+
+- Picking a file only adds a `DraftPhoto`. **Send** queues one `Operation::Upload` per photo without a media id, then the post with `media_ids[]`.
+- A finished upload keeps its media id in the draft, so a failed post is retried without uploading again. An upload that the server processes asynchronously (202) is polled a bounded number of times.
+- Photos and their descriptions are part of `draftFingerprint()`, and so of the `Idempotency-Key`.
+
 ## Limits
 
 Each limit is enforced in the parser and stated in the README, so change both together.
@@ -29,6 +51,7 @@ Each limit is enforced in the parser and stated in the README, so change both to
 - Timeline: 60 posts (`MAX_TIMELINE`). Profile posts: the same limit.
 - Search: 10 accounts and 10 posts.
 - Poll: 8 options. A vote can only name those options.
+- Media: 4 attachments per post, shown or attached. 2 MB per downloaded picture, 4 MB per uploaded photo.
 
 ## API
 

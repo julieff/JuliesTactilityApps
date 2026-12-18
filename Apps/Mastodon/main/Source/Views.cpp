@@ -1,6 +1,8 @@
 #include "App.h"
 #include "Text.h"
 
+#include <Image.h>
+
 #include <app/event.h>
 #include <lvgl/fonts.h>
 #include <lvgl/grid_navigation.h>
@@ -174,6 +176,7 @@ const char* busyText(Operation operation) {
         case Operation::Pin:
         case Operation::Unpin: return "Updating...";
         case Operation::Vote: return "Voting...";
+        case Operation::Upload: return "Uploading photo...";
     }
     return "";
 }
@@ -292,6 +295,63 @@ void renderAuthorize(App* app) {
     lv_obj_set_width(createButton(app, page, "Continue", onClicked<ActionType::SubmitCode>), LV_PCT(100));
 }
 
+void hideNewPosts(App* app) {
+    app->newPosts = false;
+    if (app->newPostsButton != nullptr) lv_obj_set_hidden(app->newPostsButton, true);
+}
+
+/** Remembers the topmost visible post, and drops the pop-up once the newest post is reached */
+void onTimelineScrolled(lv_event_t* event) {
+    auto* app = appOf(event);
+    auto* list = app->timelineList;
+    if (list == nullptr) return;
+    lv_area_t view;
+    lv_obj_get_coords(list, &view);
+    const auto children = static_cast<int32_t>(lv_obj_get_child_count(list));
+    const int32_t first = app->newerAvailable ? 1 : 0;
+    for (size_t i = 0; i < app->renderedIds.size() && first + static_cast<int32_t>(i) < children; i++) {
+        lv_area_t row;
+        lv_obj_get_coords(lv_obj_get_child(list, first + static_cast<int32_t>(i)), &row);
+        if (row.y2 <= view.y1) continue;
+        app->anchor = app->renderedIds[i];
+        app->anchorOffset = view.y1 - row.y1;
+        if (app->seen.empty() || isNewerId(app->anchor, app->seen)) app->seen = app->anchor;
+        break;
+    }
+    if (app->newPosts && !app->newerAvailable && lv_obj_get_scroll_y(list) <= LV_DPX(4)) hideNewPosts(app);
+}
+
+void onTimelineScrollEnd(lv_event_t* event) {
+    auto* app = appOf(event);
+    if (app->anchor == app->reportedAnchor && app->seen == app->reportedSeen) return;
+    app->reportedAnchor = app->anchor;
+    app->reportedSeen = app->seen;
+    pushAction(app, ActionType::PositionChanged);
+}
+
+void onNewPostsClicked(lv_event_t* event) {
+    auto* app = appOf(event);
+    if (app->newerAvailable) {
+        // The newest posts aren't loaded yet
+        pushAction(app, ActionType::JumpToNewest);
+        return;
+    }
+    auto* list = app->timelineList;
+    if (list == nullptr || lv_obj_get_child_count(list) == 0) return;
+    app->focusedRow = 0;
+    lv_group_focus_obj(lv_obj_get_child(list, 0));
+    hideNewPosts(app);
+    lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
+    if (!app->renderedIds.empty()) {
+        app->anchor = app->renderedIds.front();
+        app->anchorOffset = 0;
+        app->seen = app->anchor;
+        app->reportedAnchor = app->anchor;
+        app->reportedSeen = app->seen;
+        pushAction(app, ActionType::PositionChanged);
+    }
+}
+
 void onRowFocused(lv_event_t* event) {
     appOf(event)->focusedRow = valueOf(event);
 }
@@ -312,6 +372,49 @@ void onVoteClicked(lv_event_t* event) {
     pushAction(appOf(event), ActionType::Vote, valueOf(event));
 }
 
+void addPictureSlot(App* app, lv_obj_t* holder, lv_obj_t* label, PictureRequest request) {
+    PictureSlot slot;
+    slot.holder = holder;
+    slot.label = label;
+    slot.request = std::move(request);
+    app->slots.push_back(std::move(slot));
+}
+
+/**
+ * A profile picture with a column for text to the right of it. The square is there without a picture too, so that
+ * nothing moves when one arrives.
+ * @return the column
+ */
+lv_obj_t* createAuthor(App* app, lv_obj_t* parent, const std::string& url, int32_t size) {
+    auto* row = lv_obj_create(parent);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, LV_DPX(6), 0);
+    lv_obj_set_scrollable(row, false);
+    lv_obj_set_clickable(row, false);
+
+    auto* holder = lv_obj_create(row);
+    lv_obj_remove_style_all(holder);
+    lv_obj_set_size(holder, size, size);
+    lv_obj_set_scrollable(holder, false);
+    lv_obj_set_clickable(holder, false);
+    if (!url.empty()) {
+        const auto side = static_cast<uint32_t>(size);
+        addPictureSlot(app, holder, nullptr, { url, side, side, true });
+    }
+
+    auto* column = lv_obj_create(row);
+    lv_obj_remove_style_all(column);
+    lv_obj_set_height(column, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(column, 1);
+    lv_obj_set_flex_flow(column, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scrollable(column, false);
+    lv_obj_set_clickable(column, false);
+    return column;
+}
+
 lv_obj_t* addStatusRow(App* app, lv_obj_t* list, const Status& status, StatusList kind, int32_t index) {
     const int32_t lineHeight = lv_font_get_line_height(lvgl_get_text_font(FONT_SIZE_DEFAULT));
     auto* row = lvgl_list_add_button(list, nullptr, nullptr);
@@ -322,10 +425,11 @@ lv_obj_t* addStatusRow(App* app, lv_obj_t* list, const Status& status, StatusLis
     if (kind == StatusList::Timeline) lv_obj_add_event_cb(row, onRowFocused, LV_EVENT_FOCUSED, app);
     lv_obj_add_event_cb(row, onEscape, LV_EVENT_KEY, app);
 
+    auto* byline = createAuthor(app, row, status.avatarUrl, LV_DPX(28));
     if (!status.boostedBy.empty()) {
-        createSingleLine(row, (LV_SYMBOL_LOOP " " + status.boostedBy + " boosted").c_str(), true);
+        createSingleLine(byline, (LV_SYMBOL_LOOP " " + status.boostedBy + " boosted").c_str(), true);
     }
-    createSingleLine(row, author(status).c_str(), true);
+    createSingleLine(byline, author(status).c_str(), true);
     // Rows keep their warnings even when the open post was revealed
     const std::string text = concealed(status) ? LV_SYMBOL_WARNING " " + warning(status)
                                                 : preview(status.content, PREVIEW_LENGTH);
@@ -368,9 +472,29 @@ void renderTimeline(App* app) {
         return;
     }
 
-    auto* list = lvgl_list_create(app->container);
-    lv_obj_set_width(list, LV_PCT(100));
-    lv_obj_set_flex_grow(list, 1);
+    const bool home = signedIn(app) && app->feed == Feed::Home;
+    // Holds the list and the pop-up that floats over it
+    auto* area = lv_obj_create(app->container);
+    lv_obj_remove_style_all(area);
+    lv_obj_set_width(area, LV_PCT(100));
+    lv_obj_set_flex_grow(area, 1);
+    lv_obj_set_scrollable(area, false);
+    // Created before the rows, so that keys reach it without going through them
+    lv_obj_t* pill = nullptr;
+    if (home && app->newPosts) {
+        pill = createButton(app, area, "New posts " LV_SYMBOL_UP, onNewPostsClicked);
+        lv_obj_align(pill, LV_ALIGN_TOP_MID, 0, LV_DPX(6));
+        app->newPostsButton = pill;
+    }
+    auto* list = lvgl_list_create(area);
+    lv_obj_set_size(list, LV_PCT(100), LV_PCT(100));
+    if (pill != nullptr) lv_obj_move_foreground(pill);
+    if (home && app->newerAvailable) {
+        auto* row = lvgl_list_add_button(list, LV_SYMBOL_UP, "Load newer posts");
+        setValue(row, 0);
+        lv_obj_add_event_cb(row, onClicked<ActionType::LoadNewer>, LV_EVENT_SHORT_CLICKED, app);
+        lv_obj_add_event_cb(row, onEscape, LV_EVENT_KEY, app);
+    }
     const auto count = static_cast<int32_t>(app->statuses.size());
     const int32_t focus = std::clamp<int32_t>(app->focusedRow, 0, count);
     lv_obj_t* focused = nullptr;
@@ -394,6 +518,25 @@ void renderTimeline(App* app) {
         lv_obj_update_layout(list);
         lv_obj_scroll_to_view(focused, LV_ANIM_OFF);
     }
+    if (!home) return;
+    app->renderedIds.clear();
+    for (const auto& status : app->statuses) app->renderedIds.push_back(status.cursorId);
+    const auto anchor = std::find(app->renderedIds.begin(), app->renderedIds.end(), app->anchor);
+    lv_obj_update_layout(list);
+    if (anchor != app->renderedIds.end()) {
+        auto* row = lv_obj_get_child(list, static_cast<int32_t>(anchor - app->renderedIds.begin()) +
+                                           (app->newerAvailable ? 1 : 0));
+        lv_area_t view, coords;
+        lv_obj_get_coords(list, &view);
+        lv_obj_get_coords(row, &coords);
+        lv_obj_scroll_by_bounded(list, 0, view.y1 - coords.y1 - app->anchorOffset, LV_ANIM_OFF);
+    } else {
+        lv_obj_scroll_to_y(list, 0, LV_ANIM_OFF);
+    }
+    // Attached after the position is restored, so that building the list doesn't change it
+    app->timelineList = list;
+    lv_obj_add_event_cb(list, onTimelineScrolled, LV_EVENT_SCROLL, app);
+    lv_obj_add_event_cb(list, onTimelineScrollEnd, LV_EVENT_SCROLL_END, app);
 }
 
 /** A focusable part of a post: moving the focus scrolls to it */
@@ -459,6 +602,48 @@ lv_obj_t* renderPoll(App* app, lv_obj_t* page, const Poll& poll) {
     return nullptr;
 }
 
+void renderMedia(App* app, lv_obj_t* page, const Status& status) {
+    if (!status.hasMedia) return;
+    if (!mediaAllowed(status, app->revealed, app->mediaRevealed)) {
+        auto* button = createButton(app, page, LV_SYMBOL_IMAGE " Show media", onClicked<ActionType::ShowMedia>);
+        lv_obj_set_width(button, LV_PCT(100));
+        return;
+    }
+    auto* display = lv_display_get_default();
+    if (display == nullptr) return;
+    // Leaves room for the padding of the page and its scrollbar
+    const auto maxWidth =
+        static_cast<uint32_t>(std::max<int32_t>(lv_display_get_horizontal_resolution(display) - 4 * PADDING, 1));
+    const auto maxHeight =
+        static_cast<uint32_t>(std::max<int32_t>(lv_display_get_vertical_resolution(display) * 3 / 4, 1));
+    for (const auto& attachment : status.media) {
+        if (attachment.type == "audio") {
+            createLabel(page, LV_SYMBOL_AUDIO " Audio, which this app doesn't play.", true);
+        } else if (attachment.type == "video" || attachment.type == "gifv") {
+            createLabel(page, LV_SYMBOL_VIDEO " Video. Only its preview is shown.", true);
+        }
+        if (!attachment.previewUrl.empty()) {
+            auto* holder = lv_obj_create(page);
+            lv_obj_remove_style_all(holder);
+            lv_obj_set_scrollable(holder, false);
+            if (attachment.width > 0 && attachment.height > 0) {
+                uint32_t width = 0;
+                uint32_t height = 0;
+                fitPicture(attachment.width, attachment.height, maxWidth, maxHeight, width, height);
+                lv_obj_set_size(holder, static_cast<int32_t>(width), static_cast<int32_t>(height));
+            } else {
+                lv_obj_set_size(holder, LV_PCT(100), LV_SIZE_CONTENT);
+            }
+            auto* label = createLabel(holder, "Loading picture...", true);
+            lv_obj_set_scroll_on_focus(holder, true);
+            lv_group_t* group = lv_group_get_default();
+            if (group != nullptr) lv_group_add_obj(group, holder);
+            addPictureSlot(app, holder, label, { attachment.previewUrl, maxWidth, maxHeight, false });
+        }
+        if (!attachment.description.empty()) createContent(page, "Description: " + attachment.description);
+    }
+}
+
 void renderDetail(App* app) {
     createToolbar(app, "Post", true);
     auto* page = createPage(app);
@@ -468,8 +653,9 @@ void renderDetail(App* app) {
     if (!status.boostedBy.empty()) {
         createLabel(page, (LV_SYMBOL_LOOP " Boosted by " + status.boostedBy).c_str(), true);
     }
-    createLabel(page, status.displayName.empty() ? status.account.c_str() : status.displayName.c_str());
-    createLabel(page, ("@" + status.account).c_str(), true);
+    auto* byline = createAuthor(app, page, status.avatarUrl, LV_DPX(40));
+    createLabel(byline, status.displayName.empty() ? status.account.c_str() : status.displayName.c_str());
+    createLabel(byline, ("@" + status.account).c_str(), true);
     createLabel(page, (date(status.createdAt) + "  " + status.visibility).c_str(), true);
 
     createNotice(app, page);
@@ -500,7 +686,7 @@ void renderDetail(App* app) {
         createContent(page, status.content.empty() ? std::string("(no text)") : status.content);
     }
     if (status.truncated) createLabel(page, "Part of this post was too long to show.", true);
-    if (status.hasMedia) createLabel(page, LV_SYMBOL_IMAGE " Has attachments, which this app doesn't show.", true);
+    if (!hidden(app, status)) renderMedia(app, page, status);
     lv_obj_t* focus = nullptr;
     if (status.hasPoll && !hidden(app, status)) focus = renderPoll(app, page, status.poll);
     if (focus != nullptr) lv_group_focus_obj(focus);
@@ -521,6 +707,10 @@ void onTextChanged(lv_event_t* event) {
     updateCounter(appOf(event));
 }
 
+void onRemovePhotoClicked(lv_event_t* event) {
+    pushAction(appOf(event), ActionType::RemovePhoto, valueOf(event));
+}
+
 void renderCompose(App* app) {
     const bool reply = !app->replyToId.empty();
     createToolbar(app, reply ? "Reply" : "New post", true);
@@ -536,6 +726,20 @@ void renderCompose(App* app) {
     lv_obj_add_event_cb(app->textField, onTextChanged, LV_EVENT_VALUE_CHANGED, app);
     app->counter = createLabel(page, "", true);
     updateCounter(app);
+    for (size_t i = 0; i < app->draftPhotos.size(); i++) {
+        const auto& photo = app->draftPhotos[i];
+        const std::string name = photo.path.substr(photo.path.find_last_of('/') + 1);
+        createSingleLine(page, (LV_SYMBOL_IMAGE " " + name).c_str(), true);
+        app->descriptionFields.push_back(
+            createInput(app, page, photo.description.c_str(), "Describe this photo (optional)", 1000, true));
+        auto* remove = createButton(app, page, LV_SYMBOL_CLOSE " Remove photo", onRemovePhotoClicked);
+        setValue(remove, static_cast<int32_t>(photo.id));
+        lv_obj_set_width(remove, LV_PCT(100));
+    }
+    if (app->draftPhotos.size() < MAX_POST_PHOTOS) {
+        lv_obj_set_width(createButton(app, page, LV_SYMBOL_IMAGE " Add photo", onClicked<ActionType::AddPhoto>),
+                         LV_PCT(100));
+    }
     createNotice(app, page);
     lv_obj_set_width(createButton(app, page, LV_SYMBOL_UPLOAD " Send", onClicked<ActionType::Send>), LV_PCT(100));
     lv_group_focus_obj(app->textField);
@@ -576,8 +780,9 @@ void renderSearch(App* app) {
             setValue(row, static_cast<int32_t>(i));
             lv_obj_add_event_cb(row, onFoundAccountClicked, LV_EVENT_SHORT_CLICKED, app);
             lv_obj_add_event_cb(row, onEscape, LV_EVENT_KEY, app);
-            createSingleLine(row, (profile.displayName.empty() ? profile.acct : profile.displayName).c_str());
-            createSingleLine(row, ("@" + profile.acct).c_str(), true);
+            auto* names = createAuthor(app, row, profile.avatarUrl, LV_DPX(28));
+            createSingleLine(names, (profile.displayName.empty() ? profile.acct : profile.displayName).c_str());
+            createSingleLine(names, ("@" + profile.acct).c_str(), true);
         }
         lvgl_list_hide_last_divider(list);
     }
@@ -616,8 +821,9 @@ void renderProfile(App* app) {
     auto* page = createPage(app);
     createNotice(app, page);
     if (app->profileLoaded) {
-        if (!app->profile.displayName.empty()) createLabel(page, app->profile.displayName.c_str());
-        createLabel(page, ("@" + app->profile.acct).c_str(), true);
+        auto* names = createAuthor(app, page, app->profile.avatarUrl, LV_DPX(56));
+        if (!app->profile.displayName.empty()) createLabel(names, app->profile.displayName.c_str());
+        createLabel(names, ("@" + app->profile.acct).c_str(), true);
         createLabel(page, (std::to_string(app->profile.followers) + " followers, " +
                            std::to_string(app->profile.following) + " following, " +
                            std::to_string(app->profile.statuses) + " posts").c_str(), true);
@@ -665,7 +871,25 @@ void renderProfile(App* app) {
     }
 }
 
+/** Frees the pictures that no slot shows. Avatars stay for other views, up to a limit. */
+void dropUnusedPictures(App* app) {
+    constexpr size_t MAX_PICTURES = 128;
+    auto& pictures = app->pictures;
+    for (size_t i = pictures.size(); i-- > 0;) {
+        Picture* picture = pictures[i];
+        const bool used = std::any_of(app->slots.begin(), app->slots.end(),
+                                      [&](const PictureSlot& slot) { return slot.request.matches(picture->request); });
+        const bool keep = picture->request.avatar && picture->error == nullptr && pictures.size() <= MAX_PICTURES;
+        if (used || keep) continue;
+        web::freeImageMemory(picture->pixels);
+        tt::deleteObject(picture);
+        pictures.erase(pictures.begin() + static_cast<long>(i));
+    }
+}
+
 void forgetWidgets(App* app) {
+    app->slots.clear();
+    app->descriptionFields.clear();
     app->noticeLabel = nullptr;
     app->serverField = nullptr;
     app->codeField = nullptr;
@@ -673,6 +897,8 @@ void forgetWidgets(App* app) {
     app->spoilerField = nullptr;
     app->counter = nullptr;
     app->searchField = nullptr;
+    app->timelineList = nullptr;
+    app->newPostsButton = nullptr;
 }
 
 }
@@ -685,6 +911,39 @@ tt::std::vector<Status>& statusList(App* app, StatusList list) {
         case StatusList::Search: return app->search.statuses;
     }
     return app->statuses;
+}
+
+void fillPictureSlots(App* app) {
+    for (auto& slot : app->slots) {
+        if (slot.filled) continue;
+        const auto found = std::find_if(app->pictures.begin(), app->pictures.end(),
+                                        [&](const Picture* picture) { return picture->request.matches(slot.request); });
+        if (found == app->pictures.end()) continue;
+        const Picture* picture = *found;
+        slot.filled = true;
+        if (picture->pixels != nullptr) {
+            if (slot.label != nullptr) lv_obj_set_hidden(slot.label, true);
+            auto* image = lv_image_create(slot.holder);
+            lv_image_set_src(image, &picture->image);
+            lv_obj_center(image);
+            if (!slot.request.avatar) {
+                lv_obj_set_size(slot.holder, static_cast<int32_t>(picture->image.header.w),
+                                static_cast<int32_t>(picture->image.header.h));
+            }
+        } else if (slot.label != nullptr) {
+            lv_label_set_text(slot.label, picture->error);
+            lv_obj_set_size(slot.holder, LV_PCT(100), LV_SIZE_CONTENT);
+        }
+    }
+}
+
+void freePictures(App* app) {
+    app->slots.clear();
+    for (Picture* picture : app->pictures) {
+        web::freeImageMemory(picture->pixels);
+        tt::deleteObject(picture);
+    }
+    app->pictures.clear();
 }
 
 void pushAction(App* app, ActionType type, int32_t value, std::string id) {
@@ -711,6 +970,9 @@ void readInputs(App* app) {
     if (app->textField != nullptr) app->draftText = lv_textarea_get_text(app->textField);
     if (app->spoilerField != nullptr) app->draftSpoiler = lv_textarea_get_text(app->spoilerField);
     if (app->searchField != nullptr) app->searchInput = lv_textarea_get_text(app->searchField);
+    for (size_t i = 0; i < app->descriptionFields.size() && i < app->draftPhotos.size(); i++) {
+        app->draftPhotos[i].description = lv_textarea_get_text(app->descriptionFields[i]);
+    }
 }
 
 void render(App* app) {
@@ -733,6 +995,9 @@ void render(App* app) {
         case View::Search: renderSearch(app); break;
         case View::Profile: renderProfile(app); break;
     }
+    dropUnusedPictures(app);
+    fillPictureSlots(app);
+    task_event_group_signal(app->eventGroup, app->mediaBit);
 }
 
 void createWidgets(lv_obj_t* parent, void* userData) {
@@ -753,6 +1018,7 @@ void destroyWidgets(void* userData) {
     readInputs(app);
     forgetWidgets(app);
     app->container = nullptr;
+    task_event_group_signal(app->eventGroup, app->mediaBit);
 }
 
 }

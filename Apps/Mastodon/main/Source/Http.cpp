@@ -3,6 +3,7 @@
 #include "Text.h"
 
 #include <tactility/error.h>
+#include <tactility/freertos/task.h>
 
 #include <cstring>
 
@@ -11,6 +12,9 @@ namespace {
 
 constexpr size_t MAX_RESPONSE = 512 * 1024;
 constexpr size_t MAX_ERROR_RESPONSE = 4 * 1024;
+constexpr uint32_t TIMEOUT_MS = 10000;
+/** A server can take a while to answer after it received a photo */
+constexpr uint32_t UPLOAD_TIMEOUT_MS = 60000;
 
 const char* failureMessage(HttpClientFailure failure) {
     switch (failure) {
@@ -28,7 +32,7 @@ const char* failureMessage(HttpClientFailure failure) {
 
 Http::Http() : client(http_client_alloc()) {
     if (client != nullptr) {
-        http_client_set_timeout(client, 10000);
+        http_client_set_timeout(client, TIMEOUT_MS);
     }
 }
 
@@ -36,12 +40,21 @@ Http::~Http() {
     http_client_free(client);
 }
 
+bool Http::wait(uint32_t milliseconds) {
+    for (uint32_t waited = 0; waited < milliseconds && !cancelled.load(); waited += 100) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    return !cancelled.load();
+}
+
 void Http::cancel() {
+    cancelled = true;
     if (client != nullptr) http_client_cancel(client);
 }
 
 HttpResult Http::request(const std::string& origin, const std::string& path, const char* method,
-                         const std::string& token, const std::string& body, const std::string& idempotencyKey) {
+                         const std::string& token, const std::string& body, const std::string& idempotencyKey,
+                         const std::string& contentType) {
     HttpResult result;
     if (client == nullptr) {
         result.error = "Out of memory";
@@ -57,13 +70,15 @@ HttpResult Http::request(const std::string& origin, const std::string& path, con
     if (http_client_set_header(client, "Accept", "application/json") != ERROR_NONE ||
         http_client_set_header(client, "Accept-Encoding", "identity") != ERROR_NONE ||
         http_client_set_header(client, "User-Agent", "Tactility Mastodon") != ERROR_NONE ||
-        http_client_set_header(client, "Content-Type", "application/x-www-form-urlencoded") != ERROR_NONE ||
+        http_client_set_header(client, "Content-Type",
+                               contentType.empty() ? "application/x-www-form-urlencoded" : contentType.c_str()) != ERROR_NONE ||
         (!token.empty() && http_client_set_header(client, "Authorization", ("Bearer " + token).c_str()) != ERROR_NONE) ||
         (!idempotencyKey.empty() &&
          http_client_set_header(client, "Idempotency-Key", idempotencyKey.c_str()) != ERROR_NONE)) {
         result.error = "Invalid request headers";
         return result;
     }
+    http_client_set_timeout(client, contentType.empty() ? TIMEOUT_MS : UPLOAD_TIMEOUT_MS);
     const bool post = std::strcmp(method, "POST") == 0;
     const error_t sent = http_client_send(client, method, (origin + path).c_str(),
                                           post ? body.data() : nullptr, post ? body.size() : 0);

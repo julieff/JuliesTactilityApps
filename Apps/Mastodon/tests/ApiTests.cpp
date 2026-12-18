@@ -2,17 +2,21 @@
 #include "../main/Source/Api.h"
 
 #include <cassert>
+#include <cstdlib>
 #include <deque>
+#include <unistd.h>
 
 namespace {
 
 #define SCOPE_ENCODED \
     "read%3Aaccounts%20read%3Astatuses%20read%3Asearch%20read%3Afollows%20write%3Astatuses%20write%3Afavourites" \
-    "%20write%3Afollows%20write%3Amutes%20write%3Ablocks%20write%3Aaccounts"
+    "%20write%3Afollows%20write%3Amutes%20write%3Ablocks%20write%3Aaccounts%20write%3Amedia"
 
 struct Recorded {
-    std::string origin, path, method, token, body, idempotencyKey;
+    std::string origin, path, method, token, body, idempotencyKey, contentType;
 };
+
+int waits = 0;
 
 std::deque<mastodon::HttpResult> responses;
 std::vector<Recorded> requests;
@@ -43,10 +47,15 @@ namespace mastodon {
 Http::Http() : client(nullptr) {}
 Http::~Http() = default;
 void Http::cancel() {}
+bool Http::wait(uint32_t) {
+    waits++;
+    return true;
+}
 
 HttpResult Http::request(const std::string& origin, const std::string& path, const char* method,
-                         const std::string& token, const std::string& body, const std::string& idempotencyKey) {
-    requests.push_back({origin, path, method, token, body, idempotencyKey});
+                         const std::string& token, const std::string& body, const std::string& idempotencyKey,
+                         const std::string& contentType) {
+    requests.push_back({origin, path, method, token, body, idempotencyKey, contentType});
     assert(!responses.empty());
     HttpResult result = responses.front();
     responses.pop_front();
@@ -161,6 +170,284 @@ int main() {
     assert(requests.back().path == "/api/v1/timelines/home?limit=20&max_id=109876543210");
     job.cursor = "1&limit=999";
     assert(!execute(http, job).error.empty());
+
+    // Resuming at a saved post asks for the posts right above it, then for the page that starts with it
+    const auto post = [](const std::string& id) {
+        return R"({"id":")" + id + R"(","account":{"acct":"a"}})";
+    };
+    size_t sent = requests.size();
+    job = {};
+    job.operation = Operation::Home;
+    job.credentials = signedIn();
+    job.anchor = "100";
+    responses.push_back(ok("[" + post("103") + "," + post("102") + "," + post("101") + "]"));
+    responses.push_back(ok("[" + post("100") + "," + post("99") + "]"));
+    sent = requests.size();
+    result = execute(http, job);
+    assert(result.error.empty() && requests.size() == sent + 2);
+    assert(requests[sent].path == "/api/v1/timelines/home?limit=20&min_id=100");
+    assert(requests[sent + 1].path == "/api/v1/timelines/home?limit=20&max_id=101");
+    assert(result.statuses.size() == 5 && result.statuses.front().id == "103" && result.statuses[3].id == "100");
+    assert(result.newPosts && !result.newerAvailable && result.newerCursor == "103");
+    assert(result.received == 2 && result.nextCursor == "99");
+
+    // Nothing above the saved post: the newest page
+    responses.push_back(ok("[]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    sent = requests.size();
+    result = execute(http, job);
+    assert(result.error.empty() && requests.size() == sent + 2);
+    assert(requests.back().path == "/api/v1/timelines/home?limit=20");
+    assert(!result.newPosts && !result.newerAvailable && result.statuses.size() == 1);
+    assert(!result.unseen);
+
+    // The newest page can hold posts that arrived after the request above the saved one
+    job.seen = "100";
+    responses.push_back(ok("[]"));
+    responses.push_back(ok("[" + post("101") + "," + post("100") + "]"));
+    assert(execute(http, job).unseen);
+    responses.push_back(ok("[]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    assert(!execute(http, job).unseen);
+    job.seen.clear();
+
+    // A full page above the saved post means there can be more above it
+    std::string full = "[" + post("220");
+    for (int id = 219; id > 200; id--) full += "," + post(std::to_string(id));
+    responses.push_back(ok(full + "]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    result = execute(http, job);
+    assert(result.newPosts && result.newerAvailable && result.newerCursor == "220");
+
+    // Posts are new when they are newer than the newest one that was seen, also above the loaded pages
+    assert(isNewerId("100", "99") && !isNewerId("99", "100") && !isNewerId("99", "99"));
+    job.seen = "220";
+    responses.push_back(ok(full + "]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    responses.push_back(ok("[" + post("220") + "]"));
+    result = execute(http, job);
+    assert(result.error.empty() && !result.unseen);
+    assert(requests.back().path == "/api/v1/timelines/home?limit=20");
+    responses.push_back(ok(full + "]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    responses.push_back(ok("[" + post("300") + "]"));
+    assert(execute(http, job).unseen);
+    job.seen = "103";
+    responses.push_back(ok("[" + post("103") + "," + post("102") + "," + post("101") + "]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    assert(!execute(http, job).unseen);
+    job.seen = "102";
+    responses.push_back(ok("[" + post("103") + "," + post("102") + "," + post("101") + "]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    assert(execute(http, job).unseen);
+    // A failed look at the newest post keeps the loaded pages
+    job.seen = "220";
+    responses.push_back(ok(full + "]"));
+    responses.push_back(ok("[" + post("100") + "]"));
+    responses.push_back(failed(500, "HTTP 500", false));
+    result = execute(http, job);
+    assert(result.error.empty() && result.statuses.size() == 21 && !result.unseen);
+    job.seen.clear();
+
+    responses.push_back(failed(500, "HTTP 500", false));
+    result = execute(http, job);
+    assert(result.error == "HTTP 500" && result.statuses.empty());
+    responses.push_back(ok("[" + post("101") + "]"));
+    responses.push_back(failed(500, "HTTP 500", false));
+    result = execute(http, job);
+    assert(result.error == "HTTP 500" && result.statuses.empty());
+
+    // A saved position that isn't an id isn't sent
+    job.anchor = "1&limit=999";
+    sent = requests.size();
+    assert(!execute(http, job).error.empty() && requests.size() == sent);
+
+    // Loading newer posts
+    job = {};
+    job.operation = Operation::Home;
+    job.credentials = signedIn();
+    job.minId = "220";
+    responses.push_back(ok("[" + post("222") + "," + post("221") + "]"));
+    result = execute(http, job);
+    assert(requests.back().path == "/api/v1/timelines/home?limit=20&min_id=220");
+    assert(result.statuses.size() == 2 && result.newerCursor == "222" && !result.newerAvailable);
+
+    // Resuming reads the home marker, which other apps move. A changed marker replaces the saved position.
+    const auto marker = [](const std::string& id, int version) {
+        return ok(R"({"home":{"last_read_id":")" + id + R"(","version":)" + std::to_string(version) +
+                  R"(,"updated_at":"2026-01-01T00:00:00.000Z"}})");
+    };
+    const auto window = [&](const std::string& above, const std::string& at) {
+        responses.push_back(ok("[" + post(above) + "]"));
+        responses.push_back(ok("[" + post(at) + "]"));
+    };
+    job = {};
+    job.operation = Operation::Home;
+    job.credentials = signedIn();
+    job.resume = true;
+    job.anchor = "100";
+    job.seen = "120";
+    job.markerVersion = "4";
+    responses.push_back(marker("150", 5));
+    window("151", "150");
+    sent = requests.size();
+    result = execute(http, job);
+    assert(result.error.empty() && requests.size() == sent + 3);
+    assert(requests[sent].path == "/api/v1/markers?timeline[]=home" && requests[sent].method == "GET");
+    assert(requests[sent].token == "token");
+    assert(requests[sent + 1].path == "/api/v1/timelines/home?limit=20&min_id=150");
+    assert(result.anchor == "150" && result.seen == "150" && result.markerVersion == "5" && result.unseen);
+
+    // Also when it moved back
+    responses.push_back(marker("80", 6));
+    window("81", "80");
+    result = execute(http, job);
+    assert(result.anchor == "80" && result.seen == "120" && result.markerVersion == "6" && !result.unseen);
+
+    // An unchanged marker leaves the saved position
+    responses.push_back(marker("150", 4));
+    window("101", "100");
+    result = execute(http, job);
+    assert(result.anchor == "100" && result.seen == "120" && result.markerVersion == "4");
+
+    // A position from before markers were read is only replaced by a newer one
+    job.markerVersion.clear();
+    responses.push_back(marker("90", 9));
+    window("101", "100");
+    result = execute(http, job);
+    assert(result.anchor == "100" && result.markerVersion == "9");
+
+    // Without a saved position, the marker is the position
+    job.anchor.clear();
+    job.seen.clear();
+    responses.push_back(marker("90", 9));
+    window("91", "90");
+    result = execute(http, job);
+    assert(result.error.empty() && result.anchor == "90" && result.seen == "90");
+
+    // Without either, the newest page
+    responses.push_back(ok("{}"));
+    responses.push_back(ok("[" + post("300") + "]"));
+    result = execute(http, job);
+    assert(result.error.empty() && result.anchor.empty() && result.markerVersion.empty());
+    assert(requests.back().path == "/api/v1/timelines/home?limit=20" && result.statuses.size() == 1);
+
+    // A server that refuses or garbles the marker doesn't stop the timeline
+    job.anchor = "100";
+    job.seen = "120";
+    job.markerVersion = "4";
+    for (const auto& answer : {failed(404, "HTTP 404", false), ok("[1"), ok(R"({"home":{"last_read_id":"1&x=2","version":7}})"),
+                               ok(R"({"home":{"last_read_id":"150"}})")}) {
+        responses.push_back(answer);
+        window("101", "100");
+        result = execute(http, job);
+        assert(result.error.empty() && result.anchor == "100" && result.markerVersion == "4");
+    }
+
+    // No answer at all fails at once, without waiting for further timeouts
+    responses.push_back(failed(0, "Server timed out", false));
+    sent = requests.size();
+    result = execute(http, job);
+    assert(result.error == "Server timed out" && requests.size() == sent + 1);
+    assert(responses.empty());
+
+    // Uploading a photo: a multipart body with the description and the file
+    char uploadPath[] = "/tmp/mastodon-api-test-XXXXXX";
+    const int descriptor = mkstemp(uploadPath);
+    assert(descriptor >= 0);
+    close(descriptor);
+    const auto fileWith = [&](const std::string& bytes) {
+        const std::string name = uploadPath;
+        FILE* file = fopen(name.c_str(), "wb");
+        assert(file != nullptr && fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size());
+        fclose(file);
+        return name;
+    };
+    const auto answer = [](int status, const std::string& body) {
+        HttpResult response = ok(body);
+        response.status = status;
+        return response;
+    };
+    const std::string jpeg = std::string("\xFF\xD8\xFF\xE0", 4) + std::string("a\0b", 3);
+    job = {};
+    job.operation = Operation::Upload;
+    job.credentials = signedIn();
+    job.filePath = fileWith(jpeg);
+    job.description = "An orange sky";
+    responses.push_back(answer(200, R"({"id":"555","url":"https://files.example/a.jpg"})"));
+    sent = requests.size();
+    result = execute(http, job);
+    assert(result.error.empty() && result.mediaId == "555" && requests.size() == sent + 1);
+    assert(requests.back().path == "/api/v2/media" && requests.back().method == "POST" && requests.back().token == "token");
+    const std::string prefix = "multipart/form-data; boundary=";
+    assert(requests.back().contentType.compare(0, prefix.size(), prefix) == 0);
+    const std::string boundary = "--" + requests.back().contentType.substr(prefix.size());
+    assert(requests.back().body ==
+           boundary + "\r\nContent-Disposition: form-data; name=\"description\"\r\n\r\nAn orange sky\r\n" +
+           boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.jpg\"\r\n"
+           "Content-Type: image/jpeg\r\n\r\n" + jpeg + "\r\n" + boundary + "--\r\n");
+
+    // The type comes from the content, and no description sends no description
+    job.description.clear();
+    job.filePath = fileWith(std::string("\x89PNG\r\n\x1a\n", 8) + "rest");
+    responses.push_back(answer(200, R"({"id":"556"})"));
+    assert(execute(http, job).mediaId == "556");
+    assert(requests.back().body.find("description") == std::string::npos);
+    assert(requests.back().body.find("filename=\"photo.png\"\r\nContent-Type: image/png") != std::string::npos);
+
+    // 202: the server is still processing it, and is asked until it is done
+    responses.push_back(answer(202, R"({"id":"557","url":null})"));
+    responses.push_back(answer(206, R"({"id":"557","url":null})"));
+    responses.push_back(answer(200, R"({"id":"557","url":"https://files.example/b.png"})"));
+    sent = requests.size();
+    waits = 0;
+    result = execute(http, job);
+    assert(result.error.empty() && result.mediaId == "557" && requests.size() == sent + 3 && waits == 2);
+    assert(requests.back().path == "/api/v1/media/557" && requests.back().method == "GET");
+    assert(requests.back().contentType.empty() && requests.back().body.empty());
+
+    // Processing that fails, or never ends, is an error
+    responses.push_back(answer(202, R"({"id":"558"})"));
+    responses.push_back(failed(422, "HTTP 422", false));
+    result = execute(http, job);
+    assert(result.error == "HTTP 422" && result.mediaId.empty());
+    responses.push_back(answer(202, R"({"id":"559"})"));
+    for (int i = 0; i < 20; i++) responses.push_back(answer(206, "{}"));
+    result = execute(http, job);
+    assert(!result.error.empty() && result.mediaId.empty() && responses.empty());
+
+    // An id that can't be used in a path, and a token from before photos could be uploaded
+    responses.push_back(answer(200, R"({"id":"../1"})"));
+    assert(!execute(http, job).error.empty());
+    responses.push_back(failed(403, "HTTP 403", false));
+    assert(execute(http, job).error == "HTTP 403. Sign out and sign in again to allow this");
+
+    // Nothing is sent for a file that isn't a picture, is too large or is gone
+    sent = requests.size();
+    job.filePath = fileWith("hello");
+    assert(execute(http, job).error == "Only JPEG and PNG photos can be attached");
+    job.filePath = fileWith(std::string("\xFF\xD8", 2) + std::string(4 * 1024 * 1024, 'x'));
+    assert(execute(http, job).error == "This photo is larger than 4 MB");
+    remove(job.filePath.c_str());
+    assert(execute(http, job).error == "This photo could not be read");
+    assert(requests.size() == sent);
+
+    // A post with photos, which needs no text
+    job = {};
+    job.operation = Operation::Post;
+    job.credentials = signedIn();
+    job.mediaIds = {"555", "556"};
+    responses.push_back(ok(R"({"id":"1"})"));
+    assert(execute(http, job).error.empty());
+    assert(requests.back().body == "status=&media_ids[]=555&media_ids[]=556");
+    job.spoiler = "food";
+    job.text = "lunch";
+    responses.push_back(ok(R"({"id":"1"})"));
+    assert(execute(http, job).error.empty());
+    assert(requests.back().body == "status=lunch&spoiler_text=food&media_ids[]=555&media_ids[]=556&sensitive=true");
+    job.mediaIds = {"5&x=1"};
+    sent = requests.size();
+    assert(!execute(http, job).error.empty() && requests.size() == sent);
 
     // A 401 on the public timeline asks for a sign-in only when no token was sent
     job = {};
