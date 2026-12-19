@@ -12,7 +12,7 @@ Add accounts with the **+** button:
 - **Scan QR code**: only on devices with a camera.
 - **From phone or computer**: the device shows the address of a web page, as text and as a QR code. On that page, send a secret key, an `otpauth://` link or a picture of a QR code. It uses your Wi-Fi when connected. **Start hotspot** makes the device's own network instead.
 
-To move accounts from Google Authenticator, use its **Transfer accounts** function and scan or upload the QR codes it shows, one by one.
+To move accounts from Google Authenticator, use its **Transfer accounts** function and scan or upload the QR codes it shows, one by one. Before you delete an account there, check that both apps show the same code for it.
 
 Select an account to delete it.
 
@@ -34,7 +34,7 @@ Select an account to delete it.
 - Without ESP32 flash encryption, someone with the device in their hands can read the device key from flash. They then only have to guess the PIN, which is quick for a 4 digit one. Use a longer PIN if that matters.
 - Wrong PINs don't lock or delay the app. Anyone holding the device can keep trying, so use a longer PIN if that matters.
 - The app locks when you close it, not while it stays open.
-- The web page only runs while its screen is open, its address is random, and it can only add accounts. It is plain HTTP: on a shared Wi-Fi, others may be able to read or change what you send. The hotspot is protected with a random password.
+- The web page only runs while its screen is open, its address is random, and it can only add accounts. It is plain HTTP: on a shared Wi-Fi, others may be able to read or change what you send. The hotspot is protected with a random password, so prefer it on a network you don't trust.
 - In the simulator, the device key is a fixed value and the random numbers aren't suitable for secrets.
 
 ## Limits
@@ -53,7 +53,7 @@ cd Apps/Auth
 tests/run.sh
 ```
 
-The tests run on the host and need `gcc` and `g++` with the address and undefined behaviour sanitizers. They cover the codes (RFC 6238 vectors), Base32, the link formats, the stored file and the QR decoding.
+The tests run on the host and need `gcc` and `g++` with the address and undefined behaviour sanitizers. They cover the codes (RFC 6238 vectors), Base32, the link formats, the queue of received accounts, the stored file and the QR decoding.
 
 ## Vendored code
 

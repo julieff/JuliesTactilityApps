@@ -3,6 +3,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 namespace auth {
 
@@ -20,5 +21,11 @@ struct Account {
     uint8_t digits = 6;
     uint32_t period = 30;
 };
+
+/** Two accounts with the same name and secret are stored once. */
+inline bool isSameAccount(const Account& first, const Account& second) {
+    return strcmp(first.name, second.name) == 0 && first.secretLength == second.secretLength &&
+        memcmp(first.secret, second.secret, first.secretLength) == 0;
+}
 
 }

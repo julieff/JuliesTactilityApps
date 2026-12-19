@@ -15,3 +15,5 @@ g++ -std=c++17 -Wall -Wextra $flags -I tests/stubs tests/VaultTests.cpp main/Sou
 "$out/vault"
 g++ -std=c++17 -Wall -Wextra $flags tests/QrTests.cpp main/Source/QrDecoder.cpp "$out/quirc.o" "$out/decode.o" "$out/identify.o" "$out/version_db.o" "$out/monocypher.o" -lm -o "$out/qr"
 "$out/qr"
+g++ -std=c++17 -Wall -Wextra $flags -I tests/stubs tests/InboxTests.cpp main/Source/Base32.cpp main/Source/Import.cpp main/Source/Inbox.cpp "$out/monocypher.o" -o "$out/inbox"
+"$out/inbox"

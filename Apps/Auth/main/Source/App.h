@@ -24,6 +24,8 @@ struct Inbox {
     uint32_t bit = 0;
     Account items[ACCOUNT_MAX];
     size_t count = 0;
+    /** Accounts taken so far, including repeats of a queued one */
+    size_t accepted = 0;
     int skipped = 0;
     /** Accounts that didn't fit into the inbox */
     size_t dropped = 0;

@@ -188,8 +188,8 @@ void takeAccounts(Task& task) {
     }
     char status[sizeof(app.status)];
     if (!saved) snprintf(status, sizeof(status), "Could not save. Check the free space.");
-    else if (full > 0) snprintf(status, sizeof(status), "The list is full. %u not added.", static_cast<unsigned>(full));
-    else if (dropped > 0) snprintf(status, sizeof(status), "Added %u. %u didn't fit, send them again.", static_cast<unsigned>(added), static_cast<unsigned>(dropped));
+    // The inbox holds as many accounts as the list, so what overflowed it has no room there either
+    else if (full + dropped > 0) snprintf(status, sizeof(status), "The list is full. %u not added.", static_cast<unsigned>(full + dropped));
     else if (skipped > 0) snprintf(status, sizeof(status), "Added %u. Skipped %d that aren't time-based.", static_cast<unsigned>(added), skipped);
     else if (added == 0) snprintf(status, sizeof(status), "Already in the list.");
     else snprintf(status, sizeof(status), "Added %u.", static_cast<unsigned>(added));
@@ -344,8 +344,10 @@ void run(App& app, AppEventSubscription& subscription) {
         takeAccounts(*task);
     }
 
-    window_manager_remove(window);
+    // The sender of an account that is still queued was already told that it arrived
     task->web.stop();
+    takeAccounts(*task);
+    window_manager_remove(window);
     task->scan.stop(app);
     task->~Task();
     release(memory);

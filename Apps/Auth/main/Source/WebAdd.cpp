@@ -55,9 +55,10 @@ bool receiveBody(HttpServerRequest* request, uint8_t* out, size_t length) {
 error_t reply(HttpServerRequest* request, int added, size_t dropped) {
     char message[96];
     if (dropped > 0) {
-        snprintf(message, sizeof(message), "Sent %d. %u didn't fit. Send again to add the rest.",
+        snprintf(message, sizeof(message), "Sent %d. %u didn't fit. Auth holds at most 100 accounts.",
                  added > 0 ? added : 0, static_cast<unsigned>(dropped));
-        return http_server_request_send_string(request, message);
+        // An error status makes the page keep the text
+        return http_server_request_send_error(request, 409, message);
     }
     if (added < 0) return http_server_request_send_error(request, 400, "Not a secret key or a supported 2FA link.");
     if (added == 0) return http_server_request_send_error(request, 400, "Nothing was added. Only time-based (TOTP) accounts work.");

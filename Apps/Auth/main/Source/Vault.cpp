@@ -213,11 +213,7 @@ bool Vault::seal(uint8_t* out, size_t& size) const {
 
 AddResult Vault::add(const Account& account) {
     for (size_t i = 0; i < total; i++) {
-        const Account& other = accounts[i];
-        if (strcmp(other.name, account.name) == 0 && other.secretLength == account.secretLength &&
-            memcmp(other.secret, account.secret, account.secretLength) == 0) {
-            return AddResult::Duplicate;
-        }
+        if (isSameAccount(accounts[i], account)) return AddResult::Duplicate;
     }
     if (!isUnlocked() || total == ACCOUNT_MAX) return AddResult::Full;
     accounts[total++] = account;
