@@ -52,10 +52,15 @@ bool receiveBody(HttpServerRequest* request, uint8_t* out, size_t length) {
     return true;
 }
 
-error_t reply(HttpServerRequest* request, int added) {
+error_t reply(HttpServerRequest* request, int added, size_t dropped) {
+    char message[96];
+    if (dropped > 0) {
+        snprintf(message, sizeof(message), "Sent %d. %u didn't fit. Send again to add the rest.",
+                 added > 0 ? added : 0, static_cast<unsigned>(dropped));
+        return http_server_request_send_string(request, message);
+    }
     if (added < 0) return http_server_request_send_error(request, 400, "Not a secret key or a supported 2FA link.");
     if (added == 0) return http_server_request_send_error(request, 400, "Nothing was added. Only time-based (TOTP) accounts work.");
-    char message[96];
     snprintf(message, sizeof(message), "Sent %d account%s. Check the device.", added, added == 1 ? "" : "s");
     return http_server_request_send_string(request, message);
 }
@@ -80,19 +85,24 @@ error_t onText(HttpServerRequest* request, void* context) {
     char* value = strchr(name, '\n');
     if (value == nullptr) return http_server_request_send_error(request, 400, "Incomplete request.");
     *value++ = '\0';
-    return reply(request, deliver(*inbox, name, value));
+    size_t dropped = 0;
+    const int added = deliver(*inbox, name, value, &dropped);
+    return reply(request, added, dropped);
 }
 
 struct ImageResult {
     Inbox* inbox;
     int added = -1;
+    size_t dropped = 0;
 };
 
 void onImageText(const char* text, void* context) {
     auto* result = static_cast<ImageResult*>(context);
     // A picture of anything else than a 2FA link must not become a secret
     if (strncmp(text, "otpauth", 7) != 0) return;
-    const int added = deliver(*result->inbox, "", text);
+    size_t dropped = 0;
+    const int added = deliver(*result->inbox, "", text, &dropped);
+    result->dropped += dropped;
     if (added >= 0) result->added = (result->added < 0 ? 0 : result->added) + added;
 }
 
@@ -120,7 +130,7 @@ error_t onImage(HttpServerRequest* request, void* context) {
     if (decoder.scan(onImageText, &result) == 0) {
         return http_server_request_send_error(request, 422, "No QR code found. Crop the picture to the code and try again.");
     }
-    return reply(request, result.added);
+    return reply(request, result.added, result.dropped);
 }
 
 /** @return the Wi-Fi device to be released with device_put(), or nullptr when there's none */
@@ -198,9 +208,13 @@ void WebAdd::start(WebState& state) {
 }
 
 void WebAdd::startHotspot(WebState& state) {
-    if (server == nullptr || hotspot) return;
-    Device* wifi = findWifi();
-    if (wifi == nullptr) return;
+    if (server == nullptr) return;
+    Device* wifi = hotspot ? nullptr : findWifi();
+    // A repeated request, or no Wi-Fi: the page keeps showing how to reach the server
+    if (wifi == nullptr) {
+        describe(state);
+        return;
+    }
 
     WifiRadioState radio = WIFI_RADIO_STATE_ON;
     radioWasOff = wifi_get_radio_state(wifi, &radio) == ERROR_NONE && radio == WIFI_RADIO_STATE_OFF;

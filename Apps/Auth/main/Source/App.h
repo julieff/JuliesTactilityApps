@@ -25,6 +25,8 @@ struct Inbox {
     Account items[ACCOUNT_MAX];
     size_t count = 0;
     int skipped = 0;
+    /** Accounts that didn't fit into the inbox */
+    size_t dropped = 0;
 };
 
 /** What the Web page shows. */
@@ -57,6 +59,8 @@ struct App {
     bool hasCamera = false;
     bool confirmDelete = false;
     size_t selected = 0;
+    /** The account whose deletion was confirmed */
+    size_t deleting = 0;
     char status[128] = {};
     char pin[PIN_MAX + 1] = {};
     char pinRepeat[PIN_MAX + 1] = {};

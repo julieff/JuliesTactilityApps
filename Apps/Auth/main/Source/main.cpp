@@ -26,9 +26,6 @@ namespace {
 
 constexpr uint32_t ARGON2_BLOCKS = 1024;
 constexpr size_t PATH_SIZE = 256;
-constexpr uint32_t FREE_TRIES = 3;
-constexpr uint32_t WAIT_STEP_SECONDS = 5;
-constexpr uint32_t WAIT_MAX_SECONDS = 300;
 
 /** Holds the LVGL lock for a scope. */
 struct LvglLock {
@@ -42,9 +39,6 @@ struct Task {
     WebAdd web;
     QrScan scan;
     char vaultPath[PATH_SIZE] = {};
-    char triesPath[PATH_SIZE] = {};
-    uint8_t wrongTries = 0;
-    TickType_t waitFrom = 0;
     bool scanFailed = false;
 
     explicit Task(App& app) : app(app), web(&app.inbox) {}
@@ -61,8 +55,7 @@ bool makePaths(Task& task) {
     }
     mkdir(directory, 0755);
     const int vault = snprintf(task.vaultPath, PATH_SIZE, "%s/vault", directory);
-    const int tries = snprintf(task.triesPath, PATH_SIZE, "%s/tries", directory);
-    return vault > 0 && vault < static_cast<int>(PATH_SIZE) && tries > 0 && tries < static_cast<int>(PATH_SIZE);
+    return vault > 0 && vault < static_cast<int>(PATH_SIZE);
 }
 
 void setStatus(App& app, const char* status) {
@@ -79,25 +72,6 @@ void findVault(Task& task) {
     app.creating = result == ReadResult::Missing;
     app.broken = result == ReadResult::Failed;
     if (app.broken) setStatus(app, "The stored accounts can't be read.");
-
-    uint8_t tries = 0;
-    if (readFile(task.triesPath, &tries, 1, size) == ReadResult::Ok && size == 1) task.wrongTries = tries;
-    task.waitFrom = xTaskGetTickCount();
-}
-
-/** @return the seconds until the next PIN may be tried */
-uint32_t secondsToWait(const Task& task) {
-    if (task.wrongTries < FREE_TRIES) return 0;
-    uint32_t wait = WAIT_STEP_SECONDS;
-    for (uint32_t i = FREE_TRIES; i < task.wrongTries && wait < WAIT_MAX_SECONDS; i++) wait *= 2;
-    if (wait > WAIT_MAX_SECONDS) wait = WAIT_MAX_SECONDS;
-    const uint32_t passed = (xTaskGetTickCount() - task.waitFrom) / configTICK_RATE_HZ;
-    return passed < wait ? wait - passed : 0;
-}
-
-void saveTries(Task& task, uint8_t tries) {
-    task.wrongTries = tries;
-    writeFile(task.triesPath, &tries, 1);
 }
 
 bool save(Task& task) {
@@ -121,7 +95,6 @@ void submitPin(Task& task) {
     {
         LvglLock lock;
         creating = app.creating;
-        const uint32_t wait = secondsToWait(task);
         if (app.broken) return;
         if (creating && strlen(app.pin) < PIN_MIN) {
             setStatus(app, "Use at least 4 characters.");
@@ -129,27 +102,19 @@ void submitPin(Task& task) {
             setStatus(app, "The PINs don't match.");
         } else if (!creating && app.pin[0] == '\0') {
             setStatus(app, "Enter your PIN.");
-        } else if (!creating && wait > 0) {
-            snprintf(app.status, sizeof(app.status), "Wrong PIN. Try again in %lu s.", static_cast<unsigned long>(wait));
         } else {
             setStatus(app, creating ? "Creating..." : "Unlocking...");
             app.busy = true;
         }
         memcpy(pin, app.pin, sizeof(pin));
-        // A refused try is typed again from the start
-        if (!app.busy && !creating && wait > 0) crypto_wipe(app.pin, sizeof(app.pin));
         if (!app.busy) crypto_wipe(pin, sizeof(pin));
         showPage(&app, Page::Pin);
         if (!app.busy) return;
     }
 
-    // Counted before the attempt, so closing the app doesn't skip the wait
-    if (!creating) saveTries(task, task.wrongTries < 255 ? task.wrongTries + 1 : 255);
     VaultResult result = creating ? app.vault.create(pin, ARGON2_BLOCKS) : openVault(task, pin);
     crypto_wipe(pin, sizeof(pin));
     const bool stored = !creating || result != VaultResult::Ok || save(task);
-    if (result == VaultResult::Ok) saveTries(task, 0);
-    task.waitFrom = xTaskGetTickCount();
 
     LvglLock lock;
     app.busy = false;
@@ -185,6 +150,8 @@ void takeAccounts(Task& task) {
     size_t added = 0;
     size_t duplicates = 0;
     size_t full = 0;
+    size_t before = 0;
+    size_t dropped = 0;
     int skipped = 0;
     xSemaphoreTake(app.inbox.mutex, portMAX_DELAY);
     {
@@ -193,36 +160,43 @@ void takeAccounts(Task& task) {
             xSemaphoreGive(app.inbox.mutex);
             return;
         }
+        before = app.vault.count();
         for (size_t i = 0; i < app.inbox.count; i++) {
             switch (app.vault.add(app.inbox.items[i])) {
-                case AddResult::Added:
-                    added++;
-                    appendName(app.web.received, sizeof(app.web.received), app.inbox.items[i].name);
-                    break;
+                case AddResult::Added: added++; break;
                 case AddResult::Duplicate: duplicates++; break;
                 case AddResult::Full: full++; break;
             }
         }
         skipped = app.inbox.skipped;
+        dropped = app.inbox.dropped;
     }
     crypto_wipe(app.inbox.items, app.inbox.count * sizeof(Account));
     app.inbox.count = 0;
     app.inbox.skipped = 0;
+    app.inbox.dropped = 0;
     xSemaphoreGive(app.inbox.mutex);
-    if (added + duplicates + full == 0 && skipped == 0) return;
+    if (added + duplicates + full + dropped == 0 && skipped == 0) return;
 
     const bool saved = added == 0 || save(task);
 
     LvglLock lock;
+    // An account that isn't stored must not look added, or the user relies on it
+    while (!saved && app.vault.count() > before) app.vault.remove(app.vault.count() - 1);
+    for (size_t i = before; i < app.vault.count(); i++) {
+        appendName(app.web.received, sizeof(app.web.received), app.vault.at(i).name);
+    }
     char status[sizeof(app.status)];
     if (!saved) snprintf(status, sizeof(status), "Could not save. Check the free space.");
     else if (full > 0) snprintf(status, sizeof(status), "The list is full. %u not added.", static_cast<unsigned>(full));
+    else if (dropped > 0) snprintf(status, sizeof(status), "Added %u. %u didn't fit, send them again.", static_cast<unsigned>(added), static_cast<unsigned>(dropped));
     else if (skipped > 0) snprintf(status, sizeof(status), "Added %u. Skipped %d that aren't time-based.", static_cast<unsigned>(added), skipped);
     else if (added == 0) snprintf(status, sizeof(status), "Already in the list.");
     else snprintf(status, sizeof(status), "Added %u.", static_cast<unsigned>(added));
 
     Page page = app.page;
-    if (page == Page::Type || page == Page::Scan) {
+    // A typed secret stays for another try. The camera would deliver the same code again at once.
+    if ((page == Page::Type && saved) || page == Page::Scan) {
         crypto_wipe(app.secret, sizeof(app.secret));
         page = Page::Codes;
     }
@@ -241,27 +215,45 @@ void saveTyped(Task& task) {
     }
     // A typed link brings its own name
     const bool named = name[0] != '\0' || strncmp(secret, "otpauth", 7) == 0;
-    const int added = named ? deliver(app.inbox, name, secret) : -1;
+    size_t dropped = 0;
+    const int added = named ? deliver(app.inbox, name, secret, &dropped) : -1;
     crypto_wipe(secret, sizeof(secret));
-    if (added > 0) return;
+    if (added > 0 || dropped > 0) return;
 
     LvglLock lock;
     setStatus(app, !named ? "Enter a name." : "That isn't a valid secret key.");
     showPage(&app, Page::Type);
 }
 
-void deleteSelected(Task& task) {
+/** Removes the confirmed account. Call it with app.busy set, which refuses further requests. */
+void deleteConfirmed(Task& task) {
     App& app = task.app;
+    Account removed;
+    size_t index = 0;
+    bool found = false;
     {
         LvglLock lock;
-        app.vault.remove(app.selected);
+        index = app.deleting;
+        found = index < app.vault.count();
+        if (found) {
+            removed = app.vault.at(index);
+            app.vault.remove(index);
+        }
         app.confirmDelete = false;
         app.status[0] = '\0';
+        // The account page would now show another account
+        showPage(&app, Page::Codes);
     }
-    const bool saved = save(task);
+    const bool saved = !found || save(task);
+
     LvglLock lock;
-    if (!saved) setStatus(app, "Could not save. Check the free space.");
-    showPage(&app, Page::Codes);
+    app.busy = false;
+    if (!saved) {
+        app.vault.insert(index, removed);
+        setStatus(app, "Could not delete. Check the free space.");
+        showPage(&app, Page::Codes);
+    }
+    crypto_wipe(&removed, sizeof(removed));
 }
 
 void publishWeb(App& app, const WebState& state) {
@@ -298,8 +290,10 @@ void syncServices(Task& task) {
     } else if (!task.scan.isRunning() && !task.scanFailed && !task.scan.start()) {
         task.scanFailed = true;
         LvglLock lock;
-        setStatus(app, "Could not open the camera.");
-        showPage(&app, Page::Scan);
+        if (app.visible && app.page == Page::Scan) {
+            setStatus(app, "Could not open the camera.");
+            showPage(&app, Page::Scan);
+        }
     }
 }
 
@@ -310,12 +304,13 @@ void handleRequest(Task& task) {
         LvglLock lock;
         request = app.request;
         app.request = Request::None;
+        if (request == Request::Delete) app.busy = true;
     }
     switch (request) {
         case Request::None: break;
         case Request::SubmitPin: submitPin(task); break;
         case Request::SaveTyped: saveTyped(task); break;
-        case Request::Delete: deleteSelected(task); break;
+        case Request::Delete: deleteConfirmed(task); break;
         case Request::StartHotspot: {
             WebState state;
             task.web.startHotspot(state);

@@ -12,6 +12,7 @@ namespace auth {
 namespace {
 
 constexpr size_t LINK_MAX = 8192;
+constexpr uint64_t FIELD_NUMBER_MAX = (1u << 29) - 1;
 constexpr char TOTP_PREFIX[] = "otpauth://totp/";
 constexpr char HOTP_PREFIX[] = "otpauth://hotp/";
 constexpr char MIGRATION_PREFIX[] = "otpauth-migration://offline?";
@@ -68,7 +69,7 @@ const char* findParameter(const char* query, const char* name, size_t& length) {
 bool setName(Account& account, const char* issuer, const char* label) {
     while (*label == ' ') label++;
     if (*label == '\0') return false;
-    char name[2 * NAME_SIZE];
+    char name[4 * NAME_SIZE];
     if (issuer[0] != '\0' && strchr(label, ':') == nullptr) {
         snprintf(name, sizeof(name), "%s:%s", issuer, label);
     } else {
@@ -111,13 +112,17 @@ int base64Value(char c) {
     return -1;
 }
 
-/** Decodes in place. @return false on an invalid character */
+/** Decodes in place. @return false when the text isn't Base64 as a whole */
 bool base64Decode(uint8_t* data, size_t& length) {
+    size_t symbols = length;
+    while (symbols > 0 && data[symbols - 1] == '=') symbols--;
+    const size_t padding = length - symbols;
+    if (padding > 2 || (padding > 0 && length % 4 != 0) || symbols % 4 == 1) return false;
+
     uint32_t buffer = 0;
     int bits = 0;
     size_t written = 0;
-    for (size_t i = 0; i < length; i++) {
-        if (data[i] == '=') break;
+    for (size_t i = 0; i < symbols; i++) {
         const int value = base64Value(static_cast<char>(data[i]));
         if (value < 0) return false;
         buffer = (buffer << 6) | static_cast<uint32_t>(value);
@@ -127,12 +132,14 @@ bool base64Decode(uint8_t* data, size_t& length) {
             data[written++] = static_cast<uint8_t>(buffer >> bits);
         }
     }
+    if ((buffer & ((1u << bits) - 1)) != 0) return false;
     length = written;
     return written > 0;
 }
 
 struct Field {
     uint32_t number;
+    bool delimited;
     uint64_t value;
     const uint8_t* bytes;
     size_t length;
@@ -142,6 +149,8 @@ bool readVarint(const uint8_t*& position, const uint8_t* end, uint64_t& value) {
     value = 0;
     for (int shift = 0; shift < 64 && position < end; shift += 7) {
         const uint8_t byte = *position++;
+        // Only one bit of the tenth byte fits
+        if (shift == 63 && (byte & 0x7f) > 1) return false;
         value |= static_cast<uint64_t>(byte & 0x7f) << shift;
         if ((byte & 0x80) == 0) return true;
     }
@@ -152,9 +161,11 @@ bool readVarint(const uint8_t*& position, const uint8_t* end, uint64_t& value) {
 bool readField(const uint8_t*& position, const uint8_t* end, Field& field) {
     uint64_t tag = 0;
     if (!readVarint(position, end, tag)) return false;
-    field = { static_cast<uint32_t>(tag >> 3), 0, nullptr, 0 };
+    const uint64_t number = tag >> 3;
+    if (number == 0 || number > FIELD_NUMBER_MAX) return false;
+    field = { static_cast<uint32_t>(number), (tag & 7) == 2, 0, nullptr, 0 };
     if ((tag & 7) == 0) return readVarint(position, end, field.value);
-    if ((tag & 7) != 2) return false;
+    if (!field.delimited) return false;
     uint64_t length = 0;
     if (!readVarint(position, end, length) || length > static_cast<uint64_t>(end - position)) return false;
     field.bytes = position;
@@ -171,13 +182,16 @@ void copyText(const Field& field, char* out, size_t capacity) {
 
 ImportResult readEntry(const uint8_t* position, size_t size, Account& account) {
     const uint8_t* end = position + size;
-    char label[NAME_SIZE] = {};
-    char issuer[NAME_SIZE] = {};
+    // Longer than a name, so setName() is the one that cuts at a character boundary
+    char label[2 * NAME_SIZE] = {};
+    char issuer[2 * NAME_SIZE] = {};
     uint64_t algorithm = 1, digits = 1, type = 2;
     Field secret = {};
     while (position < end) {
         Field field;
         if (!readField(position, end, field)) return ImportResult::Invalid;
+        // Secret and texts are length delimited, the settings are numbers
+        if (field.number <= 6 && field.delimited != (field.number <= 3)) return ImportResult::Invalid;
         switch (field.number) {
             case 1: secret = field; break;
             case 2: copyText(field, label, sizeof(label)); break;
@@ -189,7 +203,7 @@ ImportResult readEntry(const uint8_t* position, size_t size, Account& account) {
         }
     }
     // Zero means unspecified, which is SHA1, 6 digits and TOTP
-    if (type == 1 || algorithm > 3 || digits > 2) return ImportResult::Unsupported;
+    if ((type != 0 && type != 2) || algorithm > 3 || digits > 2) return ImportResult::Unsupported;
     if (secret.length == 0 || secret.length > SECRET_MAX) return ImportResult::Unsupported;
     memcpy(account.secret, secret.bytes, secret.length);
     account.secretLength = static_cast<uint8_t>(secret.length);
@@ -205,7 +219,8 @@ bool walkPayload(const uint8_t* position, size_t size, AccountSink sink, void* c
     while (position < end) {
         Field field;
         if (!readField(position, end, field)) return false;
-        if (field.number != 1 || field.bytes == nullptr) continue;
+        if (field.number != 1) continue;
+        if (!field.delimited) return false;
         Account account;
         const ImportResult result = readEntry(field.bytes, field.length, account);
         if (result == ImportResult::Invalid) return false;
@@ -267,24 +282,33 @@ ImportResult importUri(const char* uri, Account& account) {
     value = findParameter(query, "issuer", length);
     if (value != nullptr && percentDecode(value, length, true, issuer, sizeof(issuer)) < 0) return ImportResult::Invalid;
 
-    value = findParameter(query, "algorithm", length);
-    if (value != nullptr) {
-        if (length == 4 && strncmp(value, "SHA1", length) == 0) account.algorithm = Algorithm::Sha1;
-        else if (length == 6 && strncmp(value, "SHA256", length) == 0) account.algorithm = Algorithm::Sha256;
-        else if (length == 6 && strncmp(value, "SHA512", length) == 0) account.algorithm = Algorithm::Sha512;
+    char option[16];
+    bool broken = false;
+    // Decoded value of an option, or nullptr when it's absent or broken
+    auto findOption = [&](const char* name) -> const char* {
+        value = findParameter(query, name, length);
+        if (value == nullptr) return nullptr;
+        broken = percentDecode(value, length, true, option, sizeof(option)) < 0;
+        return broken ? nullptr : option;
+    };
+    if (const char* algorithm = findOption("algorithm")) {
+        if (strcmp(algorithm, "SHA1") == 0) account.algorithm = Algorithm::Sha1;
+        else if (strcmp(algorithm, "SHA256") == 0) account.algorithm = Algorithm::Sha256;
+        else if (strcmp(algorithm, "SHA512") == 0) account.algorithm = Algorithm::Sha512;
         else return ImportResult::Unsupported;
     }
+    if (broken) return ImportResult::Invalid;
     uint32_t number = 0;
-    value = findParameter(query, "digits", length);
-    if (value != nullptr) {
-        if (!parseNumber(value, length, 6, 8, number)) return ImportResult::Invalid;
+    if (const char* digits = findOption("digits")) {
+        if (!parseNumber(digits, strlen(digits), 6, 8, number)) return ImportResult::Invalid;
         account.digits = static_cast<uint8_t>(number);
     }
-    value = findParameter(query, "period", length);
-    if (value != nullptr) {
-        if (!parseNumber(value, length, 1, 3600, number)) return ImportResult::Invalid;
+    if (broken) return ImportResult::Invalid;
+    if (const char* period = findOption("period")) {
+        if (!parseNumber(period, strlen(period), 1, 3600, number)) return ImportResult::Invalid;
         account.period = number;
     }
+    if (broken) return ImportResult::Invalid;
     return setName(account, issuer, decodedLabel) ? ImportResult::Ok : ImportResult::Invalid;
 }
 

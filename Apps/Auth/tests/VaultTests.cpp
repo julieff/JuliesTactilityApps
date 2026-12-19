@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <crypt/crypt.h>
+#include <monocypher.h>
 
 #include "Import.h"
 #include "Storage.h"
@@ -53,6 +54,15 @@ static void testVault() {
     assert(vault.count() == 1 && strcmp(vault.at(0).name, "second") == 0);
     vault.remove(5);
     assert(vault.count() == 1);
+    // Putting a removed account back keeps the order
+    vault.insert(0, account("first"));
+    assert(vault.count() == 2 && strcmp(vault.at(0).name, "first") == 0 && strcmp(vault.at(1).name, "second") == 0);
+    vault.remove(1);
+    vault.insert(1, account("second"));
+    assert(vault.count() == 2 && strcmp(vault.at(1).name, "second") == 0);
+    vault.insert(9, account("nowhere"));
+    assert(vault.count() == 2);
+    vault.remove(0);
 
     // Another device
     stubDeviceKey = 0x11;
@@ -90,6 +100,39 @@ static void testVault() {
     assert(other.open("1234", file, size) == VaultResult::Ok && other.count() == ACCOUNT_MAX);
 }
 
+/** A file written with another pass count must stay readable after it's saved again. */
+static void testOtherPasses() {
+    static uint8_t file[VAULT_FILE_MAX];
+    constexpr uint32_t BLOCKS = 16;
+    constexpr uint32_t OTHER_PASSES = 2;
+    // Length, magic, block count, pass count, salt, nonce, MAC, body length and an empty list
+    uint8_t plain[80] = { 73 + 2 };
+    uint8_t* inner = plain + 4;
+    memcpy(inner, "TAUT\1", 5);
+    inner[5] = BLOCKS;
+    inner[9] = OTHER_PASSES;
+    const uint8_t* salt = inner + 13;
+    const uint8_t* nonce = inner + 29;
+    uint8_t* mac = inner + 53;
+    inner[69] = 2;
+    uint8_t* body = inner + 73;
+
+    static uint8_t work[BLOCKS * 1024];
+    uint8_t key[32];
+    crypto_argon2(key, 32, work, { CRYPTO_ARGON2_ID, BLOCKS, OTHER_PASSES, 1 },
+                  { reinterpret_cast<const uint8_t*>("1234"), salt, 4, 16 }, crypto_argon2_no_extras);
+    const uint8_t empty[2] = {};
+    crypto_aead_lock(body, mac, key, nonce, inner, 29, empty, sizeof(empty));
+    assert(crypt_encrypt(file, plain, file + 16, sizeof(plain)) == 0);
+
+    Vault vault;
+    size_t size = 16 + sizeof(plain);
+    assert(vault.open("1234", file, size) == VaultResult::Ok);
+    assert(vault.add(account("kept")) == AddResult::Added);
+    assert(vault.seal(file, size));
+    assert(vault.open("1234", file, size) == VaultResult::Ok && vault.count() == 1);
+}
+
 static void testStorage() {
     char directory[] = "/tmp/authtestXXXXXX";
     assert(mkdtemp(directory) != nullptr);
@@ -118,6 +161,7 @@ static void testStorage() {
 
 int main() {
     testVault();
+    testOtherPasses();
     testStorage();
     puts("VaultTests passed");
     return 0;

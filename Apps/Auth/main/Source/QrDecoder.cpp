@@ -53,6 +53,8 @@ int QrDecoder::scan(TextSink sink, void* context) {
         if (error != QUIRC_SUCCESS) continue;
         const int length = data->payload_len < static_cast<int>(sizeof(data->payload)) - 1
             ? data->payload_len : static_cast<int>(sizeof(data->payload)) - 1;
+        // The sink takes a C string, which would drop everything after a zero byte
+        if (memchr(data->payload, 0, static_cast<size_t>(length)) != nullptr) continue;
         data->payload[length] = '\0';
         sink(reinterpret_cast<const char*>(data->payload), context);
         passed++;

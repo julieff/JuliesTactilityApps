@@ -23,6 +23,7 @@ class Vault {
     uint8_t key[32] = {};
     uint8_t salt[16] = {};
     uint32_t blocks = 0;
+    uint32_t passes = 0;
 
     bool reserve();
 
@@ -45,6 +46,8 @@ public:
     const Account& at(size_t index) const { return accounts[index]; }
     AddResult add(const Account& account);
     void remove(size_t index);
+    /** Puts an account back at the position it was removed from. */
+    void insert(size_t index, const Account& account);
 };
 
 }

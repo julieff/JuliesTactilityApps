@@ -110,6 +110,7 @@ void Vault::lock() {
     }
     total = 0;
     blocks = 0;
+    passes = 0;
     crypto_wipe(key, sizeof(key));
     crypto_wipe(salt, sizeof(salt));
 }
@@ -124,6 +125,7 @@ VaultResult Vault::create(const char* pin, uint32_t memoryBlocks) {
         return VaultResult::NoMemory;
     }
     blocks = size;
+    passes = PASSES;
     return VaultResult::Ok;
 }
 
@@ -139,16 +141,16 @@ VaultResult Vault::open(const char* pin, const uint8_t* file, size_t size) {
     const uint8_t* inner = plain.data() + 4;
     if (memcmp(inner, MAGIC, sizeof(MAGIC)) != 0) return VaultResult::Damaged;
     const uint32_t memoryBlocks = get32(inner + sizeof(MAGIC));
-    const uint32_t passes = get32(inner + sizeof(MAGIC) + 4);
+    const uint32_t passCount = get32(inner + sizeof(MAGIC) + 4);
     const size_t bodyLength = get32(inner + LENGTH_AT);
-    if (memoryBlocks < BLOCKS_MIN || memoryBlocks > BLOCKS_MAX || passes == 0 || passes > PASSES_MAX ||
+    if (memoryBlocks < BLOCKS_MIN || memoryBlocks > BLOCKS_MAX || passCount == 0 || passCount > PASSES_MAX ||
         bodyLength != length - BODY_AT) {
         return VaultResult::Damaged;
     }
 
     memcpy(salt, inner + HEADER_SIZE - 16, 16);
     SecureBytes body(bodyLength);
-    if (body.data() == nullptr || !deriveKey(pin, salt, memoryBlocks, passes, key) || !reserve()) {
+    if (body.data() == nullptr || !deriveKey(pin, salt, memoryBlocks, passCount, key) || !reserve()) {
         lock();
         return VaultResult::NoMemory;
     }
@@ -161,6 +163,7 @@ VaultResult Vault::open(const char* pin, const uint8_t* file, size_t size) {
         return VaultResult::Damaged;
     }
     blocks = memoryBlocks;
+    passes = passCount;
     return VaultResult::Ok;
 }
 
@@ -196,7 +199,7 @@ bool Vault::seal(uint8_t* out, size_t& size) const {
     uint8_t* inner = plain.data() + 4;
     memcpy(inner, MAGIC, sizeof(MAGIC));
     put32(inner + sizeof(MAGIC), blocks);
-    put32(inner + sizeof(MAGIC) + 4, PASSES);
+    put32(inner + sizeof(MAGIC) + 4, passes);
     memcpy(inner + HEADER_SIZE - 16, salt, 16);
     randomBytes(inner + NONCE_AT, 24);
     put32(inner + LENGTH_AT, static_cast<uint32_t>(at));
@@ -226,6 +229,13 @@ void Vault::remove(size_t index) {
     for (size_t i = index; i + 1 < total; i++) accounts[i] = accounts[i + 1];
     total--;
     crypto_wipe(&accounts[total], sizeof(Account));
+}
+
+void Vault::insert(size_t index, const Account& account) {
+    if (!isUnlocked() || index > total || total == ACCOUNT_MAX) return;
+    for (size_t i = total; i > index; i--) accounts[i] = accounts[i - 1];
+    accounts[index] = account;
+    total++;
 }
 
 }

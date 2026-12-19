@@ -25,7 +25,10 @@ struct Found {
 
 void onCode(const char* text, void* context) {
     auto* found = static_cast<Found*>(context);
-    if (strncmp(text, "otpauth", 7) != 0 || deliver(found->app->inbox, "", text) <= 0) found->otherCode = true;
+    size_t dropped = 0;
+    if (strncmp(text, "otpauth", 7) != 0 || (deliver(found->app->inbox, "", text, &dropped) <= 0 && dropped == 0)) {
+        found->otherCode = true;
+    }
 }
 
 }
@@ -87,7 +90,8 @@ void QrScan::poll(App& app) {
     decoder.scan(onCode, &found);
     if (found.otherCode) {
         lvgl_lock();
-        if (strcmp(app.status, "This QR code isn't a 2FA code.") != 0) {
+        // The user may have left the page while the frame was decoded
+        if (app.visible && app.page == Page::Scan && strcmp(app.status, "This QR code isn't a 2FA code.") != 0) {
             snprintf(app.status, sizeof(app.status), "This QR code isn't a 2FA code.");
             showPage(&app, Page::Scan);
         }

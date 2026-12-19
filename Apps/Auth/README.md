@@ -32,9 +32,9 @@ Select an account to delete it.
 
 - The accounts are encrypted with a key made from your PIN (Argon2id, XChaCha20-Poly1305), and then with the key of the device.
 - Without ESP32 flash encryption, someone with the device in their hands can read the device key from flash. They then only have to guess the PIN, which is quick for a 4 digit one. Use a longer PIN if that matters.
-- After 3 wrong tries, the app makes you wait longer for each next try.
+- Wrong PINs don't lock or delay the app. Anyone holding the device can keep trying, so use a longer PIN if that matters.
 - The app locks when you close it, not while it stays open.
-- The web page only runs while its screen is open, its address is random, and it can only add accounts. It is plain HTTP: on a shared Wi-Fi, others may be able to read a secret while you send it. The hotspot is protected with a random password.
+- The web page only runs while its screen is open, its address is random, and it can only add accounts. It is plain HTTP: on a shared Wi-Fi, others may be able to read or change what you send. The hotspot is protected with a random password.
 - In the simulator, the device key is a fixed value and the random numbers aren't suitable for secrets.
 
 ## Limits
@@ -65,3 +65,5 @@ In `main/third_party/`:
   - Memory is allocated through `quirc_alloc.h`, so the app can prefer external RAM.
   - `quirc_decode()` and `quirc_flip()` keep their large buffers on the heap instead of the stack.
   - `rint()` is replaced in `identify.c`, because the firmware doesn't export it.
+  - `pixels_setup()` counts a pixel at the threshold as dark, which matches the split that `otsu()` scores.
+  - `quirc_extract()` rejects an index equal to the number of codes.

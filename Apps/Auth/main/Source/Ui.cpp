@@ -109,7 +109,10 @@ void onDelete(lv_event_t* event) {
 }
 
 void onDeleteConfirmed(lv_event_t* event) {
-    ask(appOf(event), Request::Delete);
+    App* app = appOf(event);
+    // The selection can change before the app task gets to the request
+    if (!app->busy && app->request == Request::None) app->deleting = app->selected;
+    ask(app, Request::Delete);
 }
 
 void onDeleteCancelled(lv_event_t* event) {

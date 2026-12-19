@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <string>
+
 #include "Base32.h"
 #include "Import.h"
 #include "Totp.h"
@@ -125,6 +127,122 @@ static void testMigration() {
     assert(none.count == 1 && skipped == 0);
 }
 
+static std::string base64(const std::string& data) {
+    const char* alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    uint32_t buffer = 0;
+    int bits = 0;
+    for (const char c : data) {
+        buffer = (buffer << 8) | static_cast<uint8_t>(c);
+        bits += 8;
+        while (bits >= 6) {
+            bits -= 6;
+            out += alphabet[(buffer >> bits) & 0x3f];
+        }
+    }
+    if (bits > 0) out += alphabet[(buffer << (6 - bits)) & 0x3f];
+    while (out.size() % 4 != 0) out += '=';
+    return out;
+}
+
+/** A length delimited protobuf field shorter than 128 bytes or so. */
+static std::string field(int number, const std::string& bytes) {
+    std::string out(1, static_cast<char>(number << 3 | 2));
+    size_t length = bytes.size();
+    while (length >= 0x80) {
+        out += static_cast<char>(length | 0x80);
+        length >>= 7;
+    }
+    out += static_cast<char>(length);
+    return out + bytes;
+}
+
+static std::string varint(int number, int value) {
+    return { static_cast<char>(number << 3), static_cast<char>(value) };
+}
+
+static const std::string ENTRY = field(1, "foobar") + field(2, "alice");
+
+static ImportResult migrate(const std::string& data, Collected& collected) {
+    int skipped = 0;
+    return importLink(("otpauth-migration://offline?data=" + data).c_str(), collect, &collected, skipped);
+}
+
+static bool rejects(const std::string& data) {
+    Collected collected;
+    return migrate(data, collected) == ImportResult::Invalid && collected.count == 0;
+}
+
+static bool imports(const std::string& data, int count) {
+    Collected collected;
+    return migrate(data, collected) == ImportResult::Ok && collected.count == count;
+}
+
+static void testProtobuf() {
+    const std::string good = field(1, ENTRY);
+    assert(imports(base64(good), 1));
+    // A field number that only equals 1 after being cut to 32 bits
+    const std::string aliased = std::string("\x8a\x80\x80\x80\x80\x01", 6) + good.substr(1);
+    assert(rejects(base64(aliased)));
+    assert(rejects(base64(good + std::string("\x02\x00", 2))));
+    // Unknown fields are skipped
+    assert(imports(base64(good + varint(9, 1)), 1));
+    // The largest 64 bit value, and one bit more
+    assert(imports(base64(good + "\x10" + std::string(9, '\xff') + "\x01"), 1));
+    assert(rejects(base64(good + "\x10" + std::string(9, '\xff') + "\x02")));
+    // A known field of the wrong wire type, behind a good entry
+    assert(rejects(base64(good + field(1, ENTRY + field(4, "x")))));
+    assert(rejects(base64(good + field(1, ENTRY + field(5, "x")))));
+    assert(rejects(base64(good + field(1, ENTRY + field(6, "x")))));
+    assert(rejects(base64(good + field(1, field(1, "foobar") + varint(2, 1)))));
+    assert(rejects(base64(good + field(1, ENTRY + varint(3, 1)))));
+    assert(rejects(base64(good + field(1, varint(1, 1) + field(2, "alice")))));
+    assert(rejects(base64(good + varint(1, 1))));
+    // HOTP and types that don't exist
+    assert(imports(base64(field(1, ENTRY + varint(6, 0))), 1));
+    assert(imports(base64(field(1, ENTRY + varint(6, 1))), 0));
+    assert(imports(base64(field(1, ENTRY + varint(6, 3))), 0));
+}
+
+static void testBase64() {
+    // Lengths of 14, 15 and 16 bytes end in one, no and two padding characters
+    const std::string one = field(1, field(1, "foobar") + field(2, "ab"));
+    const std::string none = field(1, field(1, "foobar") + field(2, "abc"));
+    const std::string two = field(1, field(1, "foobar") + field(2, "abcd"));
+    for (const auto& data : { one, none, two }) {
+        std::string encoded = base64(data);
+        assert(imports(encoded, 1));
+        while (encoded.back() == '=') encoded.pop_back();
+        assert(imports(encoded, 1));
+    }
+    assert(rejects(base64(none) + "!"));
+    assert(rejects(base64(none) + "A"));
+    assert(rejects(base64(none) + "="));
+    assert(rejects(base64(two) + "AAAA"));
+    assert(rejects(base64(two) + "!"));
+    assert(rejects(base64(two).substr(0, base64(two).size() - 1)));
+    // Bits that no byte uses must be zero
+    std::string dirty = base64(two);
+    dirty[dirty.size() - 3]++;
+    assert(rejects(dirty));
+}
+
+static void testLongNames() {
+    Collected collected;
+    const std::string label = std::string(94, 'a') + "\xc3\xa9";
+    assert(migrate(base64(field(1, field(1, "foobar") + field(2, label))), collected) == ImportResult::Ok);
+    assert(collected.count == 1 && strlen(collected.accounts[0].name) == 94);
+}
+
+static void testEncodedOptions() {
+    Account account;
+    assert(importUri("otpauth://totp/bob?secret=MZXW6YTBOI&digits=%38&period=%360&algorithm=SHA%32%356", account) == ImportResult::Ok);
+    assert(account.digits == 8 && account.period == 60 && account.algorithm == Algorithm::Sha256);
+    assert(importUri("otpauth://totp/bob?secret=MZXW6YTBOI&digits=%3", account) == ImportResult::Invalid);
+    assert(importUri("otpauth://totp/bob?secret=MZXW6YTBOI&period=%zz", account) == ImportResult::Invalid);
+    assert(importUri("otpauth://totp/bob?secret=MZXW6YTBOI&algorithm=%4d%445", account) == ImportResult::Unsupported);
+}
+
 static void testText() {
     Collected collected;
     int skipped = 0;
@@ -139,6 +257,10 @@ static void testText() {
 
 int main() {
     testText();
+    testProtobuf();
+    testBase64();
+    testLongNames();
+    testEncodedOptions();
     testBase32();
     testTotp();
     testUri();
