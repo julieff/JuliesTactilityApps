@@ -36,7 +36,7 @@ On Windows PowerShell, always pass an explicit ESP architecture, for example `py
 
 Build output goes to `Apps/<App>/build/` (`cmake-build-<platform>/`, plus the `.app` package).
 
-**SDK version selection:** `tt.py` takes the SDK version from the project's manifest. At the repository root it uses the first `Apps/*/manifest.properties` it finds. Without a manifest, it uses the locally cached choice. If a manifest has no `target.sdk`, its SDK comes from `sdk.version` in the root `tactility.properties` (currently `0.9.0`) plus a suffix chosen by the git branch:
+**SDK version selection:** `tt.py` takes the SDK version from the project's manifest. At the repository root it uses the first `Apps/*/manifest.properties` it finds. Without a manifest, it uses the locally cached choice. If a manifest has no `target.sdk`, its SDK comes from `sdk.version` in the root `tactility.properties` (currently `0.10.0`) plus a suffix chosen by the git branch:
 
 - `-dev` on `main` and other branches
 - the newest beta on `beta`

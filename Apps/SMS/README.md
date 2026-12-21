@@ -12,6 +12,10 @@ nonempty send queues are shown as status messages. Sent messages appear as "Send
 a message that could not be sent shows "Not sent". The UI does not claim
 delivery.
 
+When there is no modem, the app says whether the device booted in safe mode, the
+modem driver failed to load, or no modem was found. The app needs SDK and
+firmware 0.10.0 or newer.
+
 The settings button beside + opens a modem power switch. Its setting is saved
 across reboots; the modem is enabled by default for a new installation. Saved
 conversations remain readable while it is off, but receiving and signal polls

@@ -6,7 +6,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def build(name, out_dir):
     tp = f"{ROOT}/shared/third_party"
-    inc = [f"-I{ROOT}/tests/host", f"-I{ROOT}/shared", f"-I{tp}/monocypher", f"-I{tp}/sha256"]
+    inc = [f"-I{ROOT}/tests/host", f"-I{ROOT}/shared", f"-I{tp}/monocypher"]
     flags = ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
     objects = []
     for source in glob.glob(f"{tp}/*/*.c"):
@@ -15,5 +15,5 @@ def build(name, out_dir):
         objects.append(obj)
     sources = glob.glob(f"{ROOT}/shared/*.cpp") + glob.glob(f"{ROOT}/{name}/main/Source/*.cpp")
     binary = os.path.join(out_dir, name)
-    subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Wno-unused-parameter", *flags, *inc, *sources, *objects, "-o", binary], check=True)
+    subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Wno-unused-parameter", *flags, *inc, *sources, *objects, "-lcrypto", "-o", binary], check=True)
     return binary

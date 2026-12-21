@@ -17,6 +17,6 @@ bool writeFile(const char* path, const Buffer& data);
  * @param stranded set to where the previous file is when it could not be moved back, else to ""
  */
 bool writePrivateFile(const char* path, const Buffer& data, char stranded[PATH_SIZE]);
-void randomBytes(uint8_t* out, size_t size);
+[[nodiscard]] bool randomBytes(uint8_t* out, size_t size);
 
 }

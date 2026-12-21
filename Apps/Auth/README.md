@@ -20,7 +20,7 @@ Select an account to delete it.
 
 - The clock of the device must be right, or the codes are rejected. The app warns until the time has been synced over Wi-Fi or GPS since the device started. When the date is obviously unset, it shows no codes.
 - Wi-Fi for the web page.
-- SDK and firmware 0.9.0 or newer.
+- SDK and firmware 0.10.0 or newer.
 
 ## Keep your recovery codes
 
@@ -53,14 +53,13 @@ cd Apps/Auth
 tests/run.sh
 ```
 
-The tests run on the host and need `gcc` and `g++` with the address and undefined behaviour sanitizers. They cover the codes (RFC 6238 vectors), Base32, the link formats, the queue of received accounts, the stored file and the QR decoding.
+The tests run on the host and need `gcc` and `g++` with the address and undefined behaviour sanitizers, and the OpenSSL development files (`libssl-dev`). They cover the codes (RFC 6238 vectors), Base32, the link formats, the queue of received accounts, the stored file and the QR decoding.
 
 ## Vendored code
 
 In `main/third_party/`:
 
 - [Monocypher](https://github.com/LoupVaillant/Monocypher) 4.0.2, revision `0d85f98c9d9b0227e42cf795cb527dff372b40a4`: `src/monocypher.{c,h}` and `src/optional/monocypher-ed25519.{c,h}`, unmodified. BSD-2-Clause or CC0-1.0, see `monocypher/LICENCE.md`.
-- SHA-256 from [B-Con/crypto-algorithms](https://github.com/B-Con/crypto-algorithms), revision `cfbde48414baacf51fc7c74f275190881f037d32`: `sha256.{c,h}`, public domain. One local modification: the top byte is cast to `WORD` before it is shifted by 24 bits in `sha256_transform()`, which avoids a signed overflow.
 - [quirc](https://github.com/dlbeer/quirc), revision `92ebeb5430247769c13c7836e6855fd75b75c850`: the files of `lib/`. ISC, see `quirc/LICENSE`. Local modifications:
   - Memory is allocated through `quirc_alloc.h`, so the app can prefer external RAM.
   - `quirc_decode()` and `quirc_flip()` keep their large buffers on the heap instead of the stack.

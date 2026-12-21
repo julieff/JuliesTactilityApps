@@ -3,12 +3,9 @@
 
 #include <string.h>
 
+#include <crypt/primitives.h>
 #include <monocypher.h>
 #include <monocypher-ed25519.h>
-
-extern "C" {
-#include <sha256.h>
-}
 
 namespace auth {
 
@@ -74,14 +71,7 @@ struct Sha1 {
     }
 };
 
-struct Sha256 {
-    SHA256_CTX context;
-    Sha256() { sha256_init(&context); }
-    void update(const uint8_t* data, size_t length) { sha256_update(&context, data, length); }
-    void finish(uint8_t* hash) { sha256_final(&context, hash); }
-};
-
-/** HMAC (RFC 2104) for the hashes with a 64 byte block. */
+/** HMAC (RFC 2104) for a hash with a 64 byte block. */
 template <typename Hash, size_t HASH_SIZE>
 void hmac(const uint8_t* key, size_t keyLength, const uint8_t* data, size_t length, uint8_t* mac) {
     uint8_t pad[64] = {};
@@ -111,7 +101,7 @@ void hmac(const uint8_t* key, size_t keyLength, const uint8_t* data, size_t leng
 
 }
 
-void totpCode(const Account& account, uint64_t unixSeconds, char code[CODE_SIZE]) {
+bool totpCode(const Account& account, uint64_t unixSeconds, char code[CODE_SIZE]) {
     const uint64_t counter = unixSeconds / account.period;
     uint8_t message[8];
     for (int i = 0; i < 8; i++) message[i] = static_cast<uint8_t>(counter >> (56 - 8 * i));
@@ -124,7 +114,10 @@ void totpCode(const Account& account, uint64_t unixSeconds, char code[CODE_SIZE]
             macSize = 20;
             break;
         case Algorithm::Sha256:
-            hmac<Sha256, 32>(account.secret, account.secretLength, message, sizeof(message), mac);
+            if (crypt_hmac_sha256(account.secret, account.secretLength, message, sizeof(message), mac) != ERROR_NONE) {
+                code[0] = '\0';
+                return false;
+            }
             macSize = 32;
             break;
         case Algorithm::Sha512:
@@ -142,6 +135,7 @@ void totpCode(const Account& account, uint64_t unixSeconds, char code[CODE_SIZE]
     }
     code[account.digits] = '\0';
     crypto_wipe(mac, sizeof(mac));
+    return true;
 }
 
 }

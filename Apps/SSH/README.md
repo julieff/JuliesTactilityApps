@@ -53,7 +53,7 @@ Any OpenSSH server from 6.5 (2014) on supports these, unless its configuration t
 - **Private keys are stored unencrypted.** Anyone who can read the device's storage or SD card can use them. Use a key that is only for this device.
 - The remote terminal size is set when the session starts and doesn't follow later resizes.
 - The protocol code is written for this app and has not had a security audit. It is tested against OpenSSH, which shows that it works, not that it is free of vulnerabilities.
-- In the Linux simulator, random numbers come from the simulator's `crypt-module`, which is not cryptographically secure. Don't use keys generated there for anything real.
+- Needs SDK and firmware 0.10.0 or newer.
 
 ## Development
 
@@ -65,7 +65,7 @@ Build from this directory, with ESP-IDF activated:
 
 Tests run on the host, from this directory. They need:
 
-- `tests/run.sh`: GCC (`gcc` and `g++`, with ASan and UBSan).
+- `tests/run.sh`: GCC (`gcc` and `g++`, with ASan and UBSan) and the OpenSSL development files (`libssl-dev`), on which the stand-ins for the SDK's crypto functions are built.
 - `tests/interop_keygen.py`: the same, Python 3 and OpenSSH's `ssh-keygen` on `PATH`.
 - `tests/interop_ssh.py`: all of the above, a host that can open a PTY and a running Docker daemon that your user can access. It builds an image, which pulls `debian:stable-slim` and installs `openssh-server`, so the first run needs internet access.
 
@@ -75,11 +75,10 @@ python3 -B tests/interop_keygen.py  # ssh-keygen against OpenSSH's ssh-keygen
 python3 -B tests/interop_ssh.py     # ssh against OpenSSH's sshd (needs Docker)
 ```
 
-The interop tests compile the real sources for the host, with stand-ins for the two SDK headers in `tests/host/`. `tests/host/fat_rename.c` is preloaded by `interop_keygen.py`, so that `rename()` behaves as it does on FAT.
+The interop tests compile the real sources for the host, with stand-ins for the SDK headers in `tests/host/`. `tests/host/fat_rename.c` is preloaded by `interop_keygen.py`, so that `rename()` behaves as it does on FAT.
 
 ## Third-party code
 
 In `shared/third_party/`:
 
-- [Monocypher](https://github.com/LoupVaillant/Monocypher) 4.0.2, revision `0d85f98c9d9b0227e42cf795cb527dff372b40a4`: `src/monocypher.{c,h}` and `src/optional/monocypher-ed25519.{c,h}`, unmodified. BSD-2-Clause or CC0-1.0, see `monocypher/LICENCE.md`.
-- SHA-256 from [B-Con/crypto-algorithms](https://github.com/B-Con/crypto-algorithms), revision `cfbde48414baacf51fc7c74f275190881f037d32`: `sha256.{c,h}`, public domain. One local modification: the top byte is cast to `WORD` before it is shifted by 24 bits in `sha256_transform()`, which avoids a signed overflow.
+- [Monocypher](https://github.com/LoupVaillant/Monocypher) 4.0.2, revision `0d85f98c9d9b0227e42cf795cb527dff372b40a4`: `src/monocypher.{c,h}`, unmodified. BSD-2-Clause or CC0-1.0, see `monocypher/LICENCE.md`.
