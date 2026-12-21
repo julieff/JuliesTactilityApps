@@ -74,6 +74,7 @@ int generate(const char* path) {
         return 1;
     }
     keyPairFromSeed(seed, key);
+    Buffer::wipe(seed, sizeof(seed));
 
     Buffer privateFile, publicFile;
     encodePrivateKey(key, COMMENT, check, privateFile);

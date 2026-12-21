@@ -80,7 +80,7 @@ Host tests are useful for code without UI: compile the source files with `g++ -f
 The simulator runs the `linux-x86_64` build headless, so a UI can be driven and looked at. Work on a copy, never on the user's simulator data:
 
 1. Copy `~/.tactility/sdk/<version>/simulator-linux-x86_64/` to a temporary folder.
-2. In the copy, set `enableOnBoot=true` in `data/tactility/service/development-server/server.properties`.
+2. In the copy, set `enableOnBoot=true` in `data/tactility/service/development-server/server.properties`, and delete `server.crt` and `server.key` next to it, so the copy gets a certificate of its own.
 3. Put `<SHA-256 hex of the client certificate, DER> <name>` in `trusted_clients.txt` next to it, which skips the approval on screen. Use a scratch `HOME` for the client, so it gets a certificate of its own.
 4. Untar the `.app` into `data/tactility/app/<package id>/`.
 5. Start it from the copy with `SDL_VIDEODRIVER=dummy ./Tactility`, then drive it with `drive_simulator.py`.
@@ -102,7 +102,7 @@ S=.claude/skills/tactility-sdk/scripts
 python3 $S/check_exports.py Apps/<App> [--firmware ../Tactility]
 python3 $S/stack_frames.py Apps/<App>
 python3 $S/decode_backtrace.py Apps/<App> crash.log
-HOME=<scratch> python3 $S/drive_simulator.py <sdk version> run <app id> shot screen.png
+HOME=<scratch> python3 $S/drive_simulator.py <sdk version> <simulator copy> run <app id> shot screen.png
 ```
 
 `check_exports.py` needs a checkout of the Tactility firmware, because the SDK has no list of exports. The checkout must match the device's firmware to be conclusive: `platform-<platform>/commit` in the SDK folder names the revision the SDK was built from. Check against the revision of each channel the app is published for. `stack_frames.py` and `decode_backtrace.py` support esp32 and esp32s3 only.

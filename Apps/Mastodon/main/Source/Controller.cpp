@@ -1177,7 +1177,11 @@ void handleResult(App* app) {
     // A failed registration ends the attempt, and so does the authorization from the browser being used up
     const bool registerFailed = result.operation == Operation::Register && !result.error.empty();
     const bool exchangeFailed = result.operation == Operation::Exchange && !result.error.empty();
-    if (registerFailed || exchangeFailed) app->callback.stop();
+    // Without a secure random source there is no PKCE verifier, which also ends the attempt
+    uint8_t random[32] = {};
+    const bool registered = result.operation == Operation::Register && result.error.empty();
+    const bool noRandom = registered && !secureRandom(random, sizeof(random));
+    if (registerFailed || exchangeFailed || noRandom) app->callback.stop();
 
     lvgl_lock();
     readInputs(app);
@@ -1196,8 +1200,7 @@ void handleResult(App* app) {
                 break;
             }
             {
-                uint8_t random[32];
-                if (!secureRandom(random, sizeof(random))) {
+                if (noRandom) {
                     setNotice(app, "No secure random source: can't sign in", true);
                     break;
                 }
