@@ -1,4 +1,7 @@
+#include "MissingModem.h"
+
 #include <app/event.h>
+#include <app/install.h>
 #include <app/scheduler.h>
 
 #include <a7682e/sms.h>
@@ -19,6 +22,7 @@
 #include <tactility/device.h>
 #include <tactility/driver.h>
 #include <tactility/error.h>
+#include <tactility/safe_mode.h>
 
 #include <sdkconfig.h>
 
@@ -119,6 +123,16 @@ char* replyDraft(AppContext* context) {
     return draft.message;
 }
 
+error_t modemModuleError() {
+    error_t error = ERROR_NONE;
+    app_module_for_each_failure(
+        [](const AppModuleFailure* failure, void* result) {
+            if (strcmp(failure->package_id, "julieff.sms") == 0) *static_cast<error_t*>(result) = failure->error;
+        },
+        &error);
+    return error;
+}
+
 void findModem(AppContext* context) {
     Device* modem = nullptr;
     const error_t error = device_get_by_name("a7682e", &modem);
@@ -138,8 +152,7 @@ void findModem(AppContext* context) {
                      static_cast<int>(statusError));
         }
     } else if (error == ERROR_NOT_FOUND) {
-        snprintf(context->status, sizeof(context->status),
-                 "No A7682E modem found. Requires a T-Deck Max with modem.");
+        describeMissingModem(context->status, sizeof(context->status), safe_mode_is_active(), modemModuleError());
     } else if (error == ERROR_INVALID_STATE) {
         snprintf(context->status, sizeof(context->status),
                  "The A7682E device is present but is not ready.");

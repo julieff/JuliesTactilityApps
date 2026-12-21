@@ -102,7 +102,10 @@ bool verifyHostKey(void* context, const uint8_t* blob, size_t size) {
         return false;
     }
     char print[64];
-    fingerprint(blob, size, print);
+    if (!fingerprint(blob, size, print)) {
+        fputs("ssh: cannot calculate the host key fingerprint\n", stderr);
+        return false;
+    }
     switch (checkHost(path, id, blob, size)) {
         case HostStatus::Known:
             return true;

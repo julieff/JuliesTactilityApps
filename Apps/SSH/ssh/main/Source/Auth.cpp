@@ -3,11 +3,8 @@
 #include "Console.h"
 #include "TerminalFilter.h"
 
+#include <crypt/curve25519.h>
 #include <stdio.h>
-
-extern "C" {
-#include "monocypher-ed25519.h"
-}
 
 namespace ssh_app {
 
@@ -63,7 +60,7 @@ bool sendPublicKey(Transport& transport, const char* user, const KeyPair& key) {
     signedData.append(request.data(), request.size());
     if (!blob.ok() || !request.ok() || !signedData.ok()) return false;
     uint8_t raw[64];
-    crypto_ed25519_sign(raw, key.secretKey, signedData.data(), signedData.size());
+    crypt_ed25519_sign(key.secretKey, signedData.data(), signedData.size(), raw);
     putString(signature, "ssh-ed25519");
     putString(signature, raw, sizeof(raw));
     putString(request, signature.data(), signature.size());

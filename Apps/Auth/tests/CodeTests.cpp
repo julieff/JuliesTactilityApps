@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <crypt/primitives.h>
+
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -54,7 +56,7 @@ static void testTotp() {
         account.secretLength = static_cast<uint8_t>(secretLength);
         memcpy(account.secret, seed, secretLength);
         char code[CODE_SIZE];
-        totpCode(account, time, code);
+        assert(totpCode(account, time, code));
         assert(strcmp(code, expected) == 0);
     };
     for (const auto& vector : vectors) {
@@ -67,8 +69,14 @@ static void testTotp() {
     account.secretLength = 100;
     memset(account.secret, 'k', 100);
     char code[CODE_SIZE];
-    totpCode(account, 59, code);
+    assert(totpCode(account, 59, code));
     assert(strcmp(code, "237130") == 0);
+
+    account.algorithm = Algorithm::Sha256;
+    hostHmacFails = true;
+    assert(!totpCode(account, 59, code));
+    assert(code[0] == '\0');
+    hostHmacFails = false;
 }
 
 static void testUri() {

@@ -232,13 +232,12 @@ void refreshCodes(lv_timer_t* timer) {
     for (size_t i = 0; i < app->vault.count(); i++) {
         if (app->codeLabels[i] == nullptr) continue;
         const Account& account = app->vault.at(i);
-        if (!usable) {
+        char code[CODE_SIZE];
+        char spaced[CODE_SIZE + 1];
+        if (!usable || !totpCode(account, now, code)) {
             lv_label_set_text(app->codeLabels[i], "--- ---");
             continue;
         }
-        char code[CODE_SIZE];
-        char spaced[CODE_SIZE + 1];
-        totpCode(account, now, code);
         formatCode(code, spaced, sizeof(spaced));
         uint32_t left = account.period - static_cast<uint32_t>(now % account.period);
         // Displays without colours often refresh slowly

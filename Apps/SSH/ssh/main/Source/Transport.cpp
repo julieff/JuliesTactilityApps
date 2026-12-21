@@ -3,13 +3,9 @@
 #include "Storage.h"
 #include "TerminalFilter.h"
 
+#include <crypt/curve25519.h>
+#include <crypt/primitives.h>
 #include <stdio.h>
-
-extern "C" {
-#include "monocypher-ed25519.h"
-#include "monocypher.h"
-#include "sha256.h"
-}
 
 namespace ssh_app {
 
@@ -41,20 +37,18 @@ constexpr size_t MAX_VERSION_LINE = 1024;
 constexpr int MAX_LINES_BEFORE_VERSION = 64;
 
 /** RFC 4253 section 7.2, for a 64 byte key */
-void deriveKey(const Buffer& secret, const uint8_t hash[32], char letter, const uint8_t session[32], uint8_t out[64]) {
-    SHA256_CTX ctx;
-    sha256_init(&ctx);
-    sha256_update(&ctx, secret.data(), secret.size());
-    sha256_update(&ctx, hash, 32);
-    sha256_update(&ctx, reinterpret_cast<const uint8_t*>(&letter), 1);
-    sha256_update(&ctx, session, 32);
-    sha256_final(&ctx, out);
-    sha256_init(&ctx);
-    sha256_update(&ctx, secret.data(), secret.size());
-    sha256_update(&ctx, hash, 32);
-    sha256_update(&ctx, out, 32);
-    sha256_final(&ctx, out + 32);
-    Buffer::wipe(&ctx, sizeof(ctx));
+bool deriveKey(const Buffer& secret, const uint8_t hash[32], char letter, const uint8_t session[32], uint8_t out[64]) {
+    Buffer input;
+    input.append(secret.data(), secret.size());
+    input.append(hash, 32);
+    input.append(&letter, 1);
+    input.append(session, 32);
+    if (!input.ok() || crypt_sha256(input.data(), input.size(), out) != ERROR_NONE) return false;
+    input.clear();
+    input.append(secret.data(), secret.size());
+    input.append(hash, 32);
+    input.append(out, 32);
+    return input.ok() && crypt_sha256(input.data(), input.size(), out + 32) == ERROR_NONE;
 }
 
 }
@@ -85,7 +79,7 @@ bool Transport::write(const uint8_t* payload, size_t size) {
     packet.append(payload, size);
     uint8_t* pad = packet.extend(padding);
     if (pad == nullptr) return fail("out of memory");
-    randomBytes(pad, padding);
+    if (!randomBytes(pad, padding)) return fail("cannot generate random numbers");
     if (outEncrypted) {
         uint8_t* tag = packet.extend(Cipher::TAG_SIZE);
         if (tag == nullptr) return fail("out of memory");
@@ -136,7 +130,7 @@ bool Transport::sendKexInit() {
     putByte(clientInit, MSG_KEXINIT);
     uint8_t* cookie = clientInit.extend(16);
     if (cookie == nullptr) return fail("out of memory");
-    randomBytes(cookie, 16);
+    if (!randomBytes(cookie, 16)) return fail("cannot generate random numbers");
     putString(clientInit, initialKex ? KEX_INITIAL : KEX);
     putString(clientInit, HOST_KEY);
     putString(clientInit, CIPHER);
@@ -190,8 +184,8 @@ bool Transport::onKexInit(const Buffer& payload) {
         skipGuess = !firstIs(lists[0], sizes[0], "curve25519-sha256") || !firstIs(lists[1], sizes[1], HOST_KEY);
     }
 
-    randomBytes(ephemeral, sizeof(ephemeral));
-    crypto_x25519_public_key(ephemeralPublic, ephemeral);
+    if (!randomBytes(ephemeral, sizeof(ephemeral))) return fail("cannot generate random numbers");
+    if (crypt_x25519_get_public_key(ephemeral, ephemeralPublic) != ERROR_NONE) return fail("cannot create the key exchange value");
     Buffer init;
     putByte(init, MSG_KEX_ECDH_INIT);
     putString(init, ephemeralPublic, 32);
@@ -220,11 +214,10 @@ bool Transport::onKexReply(const Buffer& payload) {
     }
 
     uint8_t shared[32];
-    crypto_x25519(shared, ephemeral, peer);
+    const error_t exchanged = crypt_x25519_exchange(ephemeral, peer, shared);
     Buffer::wipe(ephemeral, sizeof(ephemeral));
-    uint8_t bits = 0;
-    for (uint8_t b : shared) bits |= b;
-    if (bits == 0) return fail("the server sent an invalid key exchange value");
+    if (exchanged == ERROR_INVALID_ARGUMENT) return fail("the server sent an invalid key exchange value");
+    if (exchanged != ERROR_NONE) return fail("the key exchange failed");
     Buffer secret;
     putMpint(secret, shared, sizeof(shared));
     Buffer::wipe(shared, sizeof(shared));
@@ -240,13 +233,9 @@ bool Transport::onKexReply(const Buffer& payload) {
     exchange.append(secret.data(), secret.size());
     if (!secret.ok() || !exchange.ok()) return fail("out of memory");
     uint8_t hash[32];
-    SHA256_CTX ctx;
-    sha256_init(&ctx);
-    sha256_update(&ctx, exchange.data(), exchange.size());
-    sha256_final(&ctx, hash);
-    Buffer::wipe(&ctx, sizeof(ctx));
+    if (crypt_sha256(exchange.data(), exchange.size(), hash) != ERROR_NONE) return fail("cannot hash the key exchange");
 
-    if (crypto_ed25519_check(signature, publicKey, hash, sizeof(hash)) != 0) return fail("the server's signature is invalid");
+    if (!crypt_ed25519_verify(publicKey, hash, sizeof(hash), signature)) return fail("the server's signature is invalid");
     if (initialKex) {
         hostKey.assign(key, keySize);
         if (!hostKey.ok()) return fail("out of memory");
@@ -263,8 +252,10 @@ bool Transport::onKexReply(const Buffer& payload) {
         haveSession = true;
     }
     uint8_t outKey[64];
-    deriveKey(secret, hash, 'C', session, outKey);
-    deriveKey(secret, hash, 'D', session, nextInKey);
+    if (!deriveKey(secret, hash, 'C', session, outKey) || !deriveKey(secret, hash, 'D', session, nextInKey)) {
+        Buffer::wipe(outKey, sizeof(outKey));
+        return fail("cannot derive the session keys");
+    }
 
     const uint8_t newKeys = MSG_NEWKEYS;
     const bool sent = write(&newKeys, 1);

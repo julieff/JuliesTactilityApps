@@ -8,7 +8,6 @@
 #include <sys/stat.h>
 
 extern "C" {
-#include "monocypher-ed25519.h"
 }
 
 using namespace ssh_app;
@@ -68,10 +67,14 @@ int generate(const char* path) {
 
     KeyPair key {};
     uint8_t seed[32];
-    randomBytes(seed, sizeof(seed));
-    crypto_ed25519_key_pair(key.secretKey, key.publicKey, seed);
     uint32_t check;
-    randomBytes(reinterpret_cast<uint8_t*>(&check), sizeof(check));
+    if (!randomBytes(seed, sizeof(seed)) || !randomBytes(reinterpret_cast<uint8_t*>(&check), sizeof(check))) {
+        Buffer::wipe(seed, sizeof(seed));
+        fputs("ssh-keygen: cannot generate random numbers\n", stderr);
+        return 1;
+    }
+    keyPairFromSeed(seed, key);
+    Buffer::wipe(seed, sizeof(seed));
 
     Buffer privateFile, publicFile;
     encodePrivateKey(key, COMMENT, check, privateFile);

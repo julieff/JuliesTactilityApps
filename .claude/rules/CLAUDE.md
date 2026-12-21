@@ -36,7 +36,7 @@ On Windows PowerShell, always pass an explicit ESP architecture, for example `py
 
 Build output goes to `Apps/<App>/build/` (`cmake-build-<platform>/`, plus the `.app` package).
 
-**SDK version selection:** `tt.py` takes the SDK version from the project's manifest. At the repository root it uses the first `Apps/*/manifest.properties` it finds. Without a manifest, it uses the locally cached choice. If a manifest has no `target.sdk`, its SDK comes from `sdk.version` in the root `tactility.properties` (currently `0.9.0`) plus a suffix chosen by the git branch:
+**SDK version selection:** `tt.py` takes the SDK version from the project's manifest. At the repository root it uses the first `Apps/*/manifest.properties` it finds. Without a manifest, it uses the locally cached choice. If a manifest has no `target.sdk`, its SDK comes from `sdk.version` in the root `tactility.properties` (currently `0.10.0`) plus a suffix chosen by the git branch:
 
 - `-dev` on `main` and other branches
 - the newest beta on `beta`
@@ -48,23 +48,23 @@ A version label, especially a `-dev` one, does not guarantee that a particular A
 
 ## Tests
 
-There is no test framework or test runner. Each `Apps/<App>/tests/*.cpp` file is a standalone host program that uses `assert` and is compiled by hand with `g++`. Run it on its own; an abort means a failure. Each app's README gives the exact include paths. For example, from `Apps/SMS`:
+There is no test framework. Each `Apps/<App>/tests/*.cpp` file is a standalone host program that uses `assert`; an abort means a failure. Some apps have a `tests/run.sh` that builds and runs all of them with the address and undefined behaviour sanitizers (`Apps/Auth`); otherwise compile each with `g++` by hand. Each app's README says how. For example, from `Apps/SMS`:
 
 ```sh
 g++ -std=c++17 -I a7682e-module/include -I a7682e-module/main/Source tests/HistoryTests.cpp -o /tmp/t && /tmp/t
 ```
 
-MusicPlayer's `LinuxMp3DecoderTests.cpp` must be linked with `main/Source/LinuxMp3Decoder.cpp` and needs an MP3 file as an argument (see its README). The tests cover pure logic only. Code that touches hardware, LVGL, or the Tactility API needs an SDK build and a device or the simulator.
+MusicPlayer's `LinuxMp3DecoderTests.cpp` must be linked with `main/Source/LinuxMp3Decoder.cpp` and needs an MP3 file as an argument (see its README). Device headers can be replaced by small stubs in `tests/stubs/`, so keep logic apart from widgets and drivers. The tests cover logic only. Code that touches hardware, LVGL, or the Tactility API needs an SDK build and a device or the simulator.
 
 ## App project structure
 
 - `manifest.properties` (manifest v0.3) declares the id, the version, `target.platforms`, and one or more `app.N.*` entries (and `module.N.*`). Each entry names a `binary`, and that binary is a subfolder holding a CMake project. That is how one package ships several binaries:
-  - Single-binary apps (MusicPlayer) keep their `CMakeLists.txt` and `main/` at the app root.
+  - Single-binary apps (MusicPlayer, Mastodon, Auth) keep their `CMakeLists.txt` and `main/` at the app root.
   - `TDeckMaxControl` has a UI app (`tdeckmaxcontrol/`) and a hidden, headless idle service (`tdeckmaxidle/`). They share `shared/TDeckMaxShared.h`.
   - `SMS` has a UI app (`sms/`) and a loadable module (`a7682e-module/`, the A7682E modem driver) that exposes a C API in `a7682e-module/include/a7682e/`. The UI calls the modem only through that API. `SMS/DESIGN.md` describes the design.
 - Every `CMakeLists.txt` uses the SDK's `TactilitySDK.cmake` (`tactility_project_pre/post`, `tactility_component_register`) with sources from `main/Source/*.cpp`.
 - Vendored code lives in `main/third_party/` (for example, minimp3 in MusicPlayer).
-- `Apps/Mastodon` is untracked and in progress. It has no manifest or CMake yet.
+- `Mastodon` is a Mastodon client. `Mastodon/DESIGN.md` describes the design.
 
 ## LVGL and the app lifecycle
 

@@ -6,6 +6,6 @@
 namespace auth {
 
 /** Writes the RFC 6238 code of the account at the given UTC time. */
-void totpCode(const Account& account, uint64_t unixSeconds, char code[CODE_SIZE]);
+[[nodiscard]] bool totpCode(const Account& account, uint64_t unixSeconds, char code[CODE_SIZE]);
 
 }
