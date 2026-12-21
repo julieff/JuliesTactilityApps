@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 #include <app/paths.h>
-#include <crypt/crypt.h>
+#include <crypt/primitives.h>
 
 namespace ssh_app {
 
@@ -54,7 +54,7 @@ constexpr int NAME_ATTEMPTS = 8;
 
 bool randomSibling(const char* path, const char* kind, char out[PATH_SIZE]) {
     uint32_t suffix;
-    randomBytes(reinterpret_cast<uint8_t*>(&suffix), sizeof(suffix));
+    if (!randomBytes(reinterpret_cast<uint8_t*>(&suffix), sizeof(suffix))) return false;
     const int length = snprintf(out, PATH_SIZE, "%s.%s-%08lx", path, kind, static_cast<unsigned long>(suffix));
     return length > 0 && static_cast<size_t>(length) < PATH_SIZE;
 }
@@ -117,16 +117,8 @@ bool writePrivateFile(const char* path, const Buffer& data, char stranded[PATH_S
     return true;
 }
 
-void randomBytes(uint8_t* out, size_t size) {
-    while (size > 0) {
-        uint8_t block[16];
-        crypt_generate_iv(block);
-        const size_t count = size < sizeof(block) ? size : sizeof(block);
-        memcpy(out, block, count);
-        Buffer::wipe(block, sizeof(block));
-        out += count;
-        size -= count;
-    }
+bool randomBytes(uint8_t* out, size_t size) {
+    return crypt_random(out, size) == ERROR_NONE;
 }
 
 }

@@ -6,3 +6,4 @@ Apps are event-driven, C API (`app-module`, `<app/*.h>`), not a C++ class (Tacti
 - An app with a UI creates its window with the LVGL window manager (`<lvgl_window_manager/window_manager.h>`), see `lvgl.md`.
 - Apps without a UI set `app.N.headless=true` in `manifest.properties`.
 - Paths of the app's own data come from `<app/paths.h>` (e.g. `app_paths_get_user_data_directory()`).
+- On `APP_EVENT_CLOSE`, save what was already acknowledged to a sender (e.g. data received by a web server) before exiting.

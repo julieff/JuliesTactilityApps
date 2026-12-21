@@ -1,32 +1,11 @@
 #include "Random.h"
 
-#ifdef ESP_PLATFORM
-#include <crypt/crypt.h>
-#else
-#include <cstdio>
-#endif
-
-#include <algorithm>
+#include <crypt/primitives.h>
 
 namespace mastodon {
 
 bool secureRandom(uint8_t* out, size_t size) {
-#ifdef ESP_PLATFORM
-    // esp_fill_random(): a hardware RNG, which is secure while Wi-Fi is on, as it is for any request
-    uint8_t block[16];
-    for (size_t offset = 0; offset < size; offset += sizeof(block)) {
-        crypt_generate_iv(block);
-        std::copy_n(block, std::min(sizeof(block), size - offset), out + offset);
-    }
-    return true;
-#else
-    // The simulator's crypt_generate_iv() isn't meant for secrets, the kernel's generator is
-    FILE* file = std::fopen("/dev/urandom", "rb");
-    if (file == nullptr) return false;
-    const bool ok = std::fread(out, 1, size, file) == size;
-    std::fclose(file);
-    return ok;
-#endif
+    return crypt_random(out, size) == ERROR_NONE;
 }
 
 std::string randomKey() {

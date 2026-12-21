@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Keys.h"
+#include "Storage.h"
+
+#include <crypt/primitives.h>
 #include "Wire.h"
-extern "C" {
-#include "monocypher-ed25519.h"
-}
 #include <cassert>
 #include <initializer_list>
 #include <cstdio>
@@ -35,7 +35,16 @@ int main() {
     KeyPair key {};
     uint8_t seed[32];
     for (int i = 0; i < 32; i++) seed[i] = static_cast<uint8_t>(i + 1);
-    crypto_ed25519_key_pair(key.secretKey, key.publicKey, seed);
+    keyPairFromSeed(seed, key);
+    assert(memcmp(key.secretKey, seed, 32) == 0);
+    assert(memcmp(key.secretKey + 32, key.publicKey, 32) == 0);
+    {
+        uint8_t bytes[64] = {};
+        assert(randomBytes(bytes, sizeof(bytes)));
+        hostRandomFails = true;
+        assert(!randomBytes(bytes, sizeof(bytes)));
+        hostRandomFails = false;
+    }
     {
         Buffer blob;
         publicKeyBlob(key.publicKey, blob);
@@ -43,7 +52,7 @@ int main() {
         assert(memcmp(blob.data() + 4, "ssh-ed25519", 11) == 0);
         assert(memcmp(blob.data() + 19, key.publicKey, 32) == 0);
         char print[64];
-        fingerprint(blob.data(), blob.size(), print);
+        assert(fingerprint(blob.data(), blob.size(), print));
         assert(strlen(print) == 7 + 43 && strncmp(print, "SHA256:", 7) == 0);
         // From ssh-keygen -lf, for the public key that OpenSSL derives from this seed
         assert(strcmp(print, "SHA256:eVkCKHnc5RjanBduU2vmOecbFl3M9wOgHdk24INJytY") == 0);

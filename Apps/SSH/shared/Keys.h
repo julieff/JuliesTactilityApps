@@ -7,7 +7,7 @@ namespace ssh_app {
 
 struct KeyPair {
     uint8_t publicKey[32];
-    /** Monocypher layout: seed followed by the public key */
+    /** OpenSSH layout: seed followed by the public key */
     uint8_t secretKey[64];
 };
 
@@ -20,7 +20,10 @@ void publicKeyBlob(const uint8_t publicKey[32], Buffer& out);
 /** "ssh-ed25519 <base64> <comment>\n". @return false when out of memory */
 bool publicKeyLine(const uint8_t publicKey[32], const char* comment, Buffer& out);
 /** "SHA256:<unpadded base64>" of a key blob, NUL-terminated. @param out at least 52 bytes */
-void fingerprint(const uint8_t* blob, size_t size, char* out);
+[[nodiscard]] bool fingerprint(const uint8_t* blob, size_t size, char* out);
+
+/** The key pair of a 32 byte Ed25519 seed */
+void keyPairFromSeed(const uint8_t seed[32], KeyPair& out);
 
 /** Writes an unencrypted openssh-key-v1 file */
 void encodePrivateKey(const KeyPair& key, const char* comment, uint32_t check, Buffer& out);

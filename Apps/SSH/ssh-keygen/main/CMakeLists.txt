@@ -7,5 +7,5 @@ if (ESP_PLATFORM)
     set(PLATFORM_REQUIRES vfs)
 endif()
 
-file(GLOB SOURCE_FILES Source/*.c* ../../shared/*.c* ../../shared/third_party/monocypher/*.c ../../shared/third_party/sha256/*.c)
-tactility_component_register(SRCS ${SOURCE_FILES} INCLUDE_DIRS ../../shared ../../shared/third_party/monocypher ../../shared/third_party/sha256 REQUIRES crypt-module PRIV_REQUIRES ${PLATFORM_REQUIRES})
+file(GLOB SOURCE_FILES Source/*.c* ../../shared/*.c* ../../shared/third_party/monocypher/*.c)
+tactility_component_register(SRCS ${SOURCE_FILES} INCLUDE_DIRS ../../shared ../../shared/third_party/monocypher REQUIRES crypt-module PRIV_REQUIRES ${PLATFORM_REQUIRES})

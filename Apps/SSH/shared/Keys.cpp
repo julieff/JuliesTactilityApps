@@ -2,10 +2,8 @@
 #include "Keys.h"
 #include "Wire.h"
 
-extern "C" {
-#include "monocypher-ed25519.h"
-#include "sha256.h"
-}
+#include <crypt/curve25519.h>
+#include <crypt/primitives.h>
 
 namespace ssh_app {
 
@@ -89,12 +87,9 @@ bool publicKeyLine(const uint8_t publicKey[32], const char* comment, Buffer& out
     return out.ok();
 }
 
-void fingerprint(const uint8_t* blob, size_t size, char* out) {
+bool fingerprint(const uint8_t* blob, size_t size, char* out) {
     uint8_t digest[32];
-    SHA256_CTX ctx;
-    sha256_init(&ctx);
-    sha256_update(&ctx, blob, size);
-    sha256_final(&ctx, digest);
+    if (crypt_sha256(blob, size, digest) != ERROR_NONE) return false;
     char encoded[44];
     for (size_t i = 0; i < sizeof(digest); i += 3) {
         encodeGroup(digest + i, sizeof(digest) - i < 3 ? sizeof(digest) - i : 3, encoded + i / 3 * 4);
@@ -102,6 +97,13 @@ void fingerprint(const uint8_t* blob, size_t size, char* out) {
     memcpy(out, "SHA256:", 7);
     memcpy(out + 7, encoded, 43);
     out[50] = '\0';
+    return true;
+}
+
+void keyPairFromSeed(const uint8_t seed[32], KeyPair& out) {
+    memcpy(out.secretKey, seed, 32);
+    crypt_ed25519_get_public_key(seed, out.publicKey);
+    memcpy(out.secretKey + 32, out.publicKey, 32);
 }
 
 void encodePrivateKey(const KeyPair& key, const char* comment, uint32_t check, Buffer& out) {
@@ -183,13 +185,9 @@ KeyParseResult parsePrivateKey(const char* text, size_t size, KeyPair& out) {
     for (size_t left = secret.remaining(); left > 0; left--, pad++) {
         if (secret.byte() != pad) return KeyParseResult::Invalid;
     }
-    KeyPair derived {};
-    uint8_t seed[32];
-    memcpy(seed, privateKey, sizeof(seed));
-    crypto_ed25519_key_pair(derived.secretKey, derived.publicKey, seed);
-    const bool matches = memcmp(derived.publicKey, publicKey, 32) == 0;
-    Buffer::wipe(&derived, sizeof(derived));
-    Buffer::wipe(seed, sizeof(seed));
+    uint8_t derived[32];
+    crypt_ed25519_get_public_key(privateKey, derived);
+    const bool matches = memcmp(derived, publicKey, 32) == 0;
     if (!matches) return KeyParseResult::Invalid;
     memcpy(out.publicKey, publicKey, 32);
     memcpy(out.secretKey, privateKey, 64);

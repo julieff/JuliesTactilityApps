@@ -8,6 +8,11 @@ Margins and padding are set in density-independent pixels with `LV_DPX()`, not i
 - Widget pointers an app keeps become dangling once its window is buried (e.g. by a dialog it started). Use `window_manager_create_ext()` with a `destroy_widgets` callback that clears them, and skip widget updates from the app's own thread while they're cleared.
 - `system_bars_set_main_action()` (`<lvgl_window_manager/system_bars.h>`) sets one main action icon. `system_bars_set_page_button_callbacks()` and `system_bars_set_page_buttons_visible()` control the previous and next page buttons.
 
+## Actions that a callback hands to the app task
+
+- The user keeps using the UI until the app task gets to a request. Pass what the action applies to (e.g. the index of the item being deleted) with the request, captured when the user confirms, instead of reading the current selection later. Refuse further such requests until it's done.
+- A callback that runs when Enter is pressed (`LV_EVENT_READY`) and changes the page must call `lv_indev_wait_release(lv_indev_active())`, or the key release clicks whatever has the focus by then.
+
 ## Lists in cards
 
 Every list item has a divider below it, so the last one lies on the border of the card that holds the list.
