@@ -36,7 +36,7 @@ On Windows PowerShell, always pass an explicit ESP architecture, for example `py
 
 Build output goes to `Apps/<App>/build/` (`cmake-build-<platform>/`, plus the `.app` package).
 
-**SDK version selection:** `tt.py` takes the SDK version from the project's manifest. At the repository root it uses the first `Apps/*/manifest.properties` it finds. Without a manifest, it uses the locally cached choice. If a manifest has no `target.sdk`, its SDK comes from `sdk.version` in the root `tactility.properties` (currently `0.10.0`) plus a suffix chosen by the git branch:
+**SDK version selection:** `tt.py` takes the SDK version from the project's manifest. At the repository root it uses the first `Apps/*/manifest.properties` it finds. Without a manifest, it uses the locally cached choice. If a manifest has no `target.sdk`, its SDK comes from `sdk.version` in the root `tactility.properties` (currently `0.11.0`) plus a suffix chosen by the git branch:
 
 - `-dev` on `main` and other branches
 - the newest beta on `beta`
@@ -61,7 +61,7 @@ MusicPlayer's `LinuxMp3DecoderTests.cpp` must be linked with `main/Source/LinuxM
 - `manifest.properties` (manifest v0.3) declares the id, the version, `target.platforms`, and one or more `app.N.*` entries (and `module.N.*`). Each entry names a `binary`, and that binary is a subfolder holding a CMake project. That is how one package ships several binaries:
   - Single-binary apps (MusicPlayer, Mastodon, Auth) keep their `CMakeLists.txt` and `main/` at the app root.
   - `TDeckMaxControl` has a UI app (`tdeckmaxcontrol/`) and a hidden, headless idle service (`tdeckmaxidle/`). They share `shared/TDeckMaxShared.h`.
-  - `SMS` has a UI app (`sms/`) and a loadable module (`a7682e-module/`, the A7682E modem driver) that exposes a C API in `a7682e-module/include/a7682e/`. The UI calls the modem only through that API. `SMS/DESIGN.md` describes the design.
+  - `SMS` has a UI app (`sms/`) and a loadable module (`a7682e-module/`, the A7682E modem driver) that exposes a C API in `a7682e-module/include/a7682e/`. The UI calls the modem only through that API.
 - Every `CMakeLists.txt` uses the SDK's `TactilitySDK.cmake` (`tactility_project_pre/post`, `tactility_component_register`) with sources from `main/Source/*.cpp`.
 - Vendored code lives in `main/third_party/` (for example, minimp3 in MusicPlayer).
 - `Mastodon` is a Mastodon client. `Mastodon/DESIGN.md` describes the design.
@@ -75,9 +75,9 @@ MusicPlayer's `LinuxMp3DecoderTests.cpp` must be linked with `main/Source/LinuxM
 
 ## CI and publishing
 
-`.github/workflows/main.yml` calls the reusable workflow of `TactilityAppPublisher` (a git submodule that is also the local copy of the publisher). It builds every app on every platform, which is ESP-IDF in a container for ESP targets and ARM emulation for `linux-aarch64`. Only pushes to `beta` publish to Pages.
+`.github/workflows/main.yml` calls the reusable workflow of `TactilityAppPublisher` (a git submodule that is also the local copy of the publisher). It builds every app on every platform, which is ESP-IDF in a container for ESP targets and ARM emulation for `linux-aarch64`. Pushes to `main` publish to `apps/develop/<major>/` and pushes to `beta` to `apps/beta/<major>/` on S3 storage. Pushes to `stable` only build.
 
-- **Pull requests fail unless every changed app has a higher `version.code` and a different `version.name` in its manifest.** Bump both when you change an app, once per commit (see `key-conventions.md`).
+- **Pull requests fail unless every changed app has a higher `version.code` and a different `version.name` in its manifest.** Bump both when you change an app, once per round of work (see `key-conventions.md`).
 - All apps in one build must belong to the same catalog, which is set by their SDK version.
 - Keep local publishing, build and test workflows in sync with the official publisher's behavior (see `TactilityAppPublisher/README.md`). When you change local building or testing, plan for the publisher's behavior to change as well.
 

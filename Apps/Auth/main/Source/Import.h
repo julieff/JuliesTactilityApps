@@ -7,6 +7,9 @@ namespace auth {
 
 enum class ImportResult { Ok, Invalid, Unsupported };
 
+/** Reads a decimal query parameter. @return false when it's absent, malformed or out of range */
+bool findNumber(const char* query, const char* name, uint32_t minimum, uint32_t maximum, uint32_t& value);
+
 /** Builds a TOTP account with the default settings from a typed name and Base32 secret. */
 ImportResult importSecret(const char* name, const char* secret, Account& account);
 

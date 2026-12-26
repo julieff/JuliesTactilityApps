@@ -88,7 +88,7 @@ struct AntennaRadio {
 bool findAntennaRadio(Device* device, void* userData) {
     auto* found = static_cast<AntennaRadio*>(userData);
     if (device_is_compatible(device, "semtech,sx1262")) {
-        found->device = device;
+        if (device_get(device) == ERROR_NONE) found->device = device;
         return false;
     }
     return true;
@@ -97,8 +97,7 @@ bool findAntennaRadio(Device* device, void* userData) {
 AntennaRadio acquireAntennaRadio() {
     AntennaRadio radio;
     device_for_each_of_type(&RADIO_TYPE, &radio, findAntennaRadio);
-    if (radio.device == nullptr || device_get(radio.device) != ERROR_NONE) {
-        radio.device = nullptr;
+    if (radio.device == nullptr) {
         return radio;
     }
     if (!device_is_ready(radio.device) && device_start(radio.device) != ERROR_NONE) {
@@ -389,7 +388,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scrollable(parent, false);
 
-    auto* toolbar = lvgl_toolbar_create(parent, "T-Deck Max Control");
+    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "T-Deck Max Control");
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, context);
 
     auto* content = lv_obj_create(parent);

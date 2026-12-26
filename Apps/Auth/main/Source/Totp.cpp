@@ -88,6 +88,7 @@ void hmac(const uint8_t* key, size_t keyLength, const uint8_t* data, size_t leng
     inner.update(data, length);
     uint8_t digest[HASH_SIZE];
     inner.finish(digest);
+    // Turns the inner pad (0x36) into the outer pad (0x5c)
     for (auto& byte : pad) byte ^= 0x36 ^ 0x5c;
     Hash outer;
     outer.update(pad, sizeof(pad));
