@@ -312,9 +312,13 @@ void handleRequest(Task& task) {
         case Request::SaveTyped: saveTyped(task); break;
         case Request::Delete: deleteConfirmed(task); break;
         case Request::StartHotspot: {
+            // The user may have left the page, which stops the server
+            if (!task.web.isRunning()) break;
             WebState state;
+            snprintf(state.network, sizeof(state.network), "Starting the hotspot...");
+            publishWeb(app, state);
             task.web.startHotspot(state);
-            if (task.web.isRunning()) publishWeb(app, state);
+            publishWeb(app, state);
             break;
         }
     }

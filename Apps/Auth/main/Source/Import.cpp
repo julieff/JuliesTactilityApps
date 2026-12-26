@@ -28,8 +28,11 @@ int hexValue(char c) {
     return -1;
 }
 
-/** @return the decoded length, or -1 on a broken escape, a zero byte or a result that doesn't fit */
-int percentDecode(const char* text, size_t length, bool plusIsSpace, char* out, size_t capacity) {
+/**
+ * @param[in] cut keep the start of a result that doesn't fit
+ * @return the decoded length, or -1 on a broken escape, a zero byte or, without cut, a result that doesn't fit
+ */
+int percentDecode(const char* text, size_t length, bool plusIsSpace, char* out, size_t capacity, bool cut = false) {
     size_t written = 0;
     for (size_t i = 0; i < length; i++) {
         char c = text[i];
@@ -43,7 +46,10 @@ int percentDecode(const char* text, size_t length, bool plusIsSpace, char* out, 
         } else if (c == '+' && plusIsSpace) {
             c = ' ';
         }
-        if (written + 1 >= capacity) return -1;
+        if (written + 1 >= capacity) {
+            if (!cut) return -1;
+            continue;
+        }
         out[written++] = c;
     }
     out[written] = '\0';
@@ -250,6 +256,12 @@ ImportResult importMigration(const char* query, AccountSink sink, void* context,
 
 }
 
+bool findNumber(const char* query, const char* name, uint32_t minimum, uint32_t maximum, uint32_t& value) {
+    size_t length = 0;
+    const char* text = findParameter(query, name, length);
+    return text != nullptr && parseNumber(text, length, minimum, maximum, value);
+}
+
 ImportResult importSecret(const char* name, const char* secret, Account& account) {
     account = Account();
     if (!setName(account, "", name) || !setSecret(account, secret)) return ImportResult::Invalid;
@@ -264,8 +276,9 @@ ImportResult importUri(const char* uri, Account& account) {
     const char* label = uri + strlen(TOTP_PREFIX);
     const char* query = strchr(label, '?');
     if (query == nullptr) return ImportResult::Invalid;
+    // Longer than a name, so setName() is the one that cuts at a character boundary
     char decodedLabel[2 * NAME_SIZE];
-    if (percentDecode(label, static_cast<size_t>(query - label), false, decodedLabel, sizeof(decodedLabel)) < 0) {
+    if (percentDecode(label, static_cast<size_t>(query - label), false, decodedLabel, sizeof(decodedLabel), true) < 0) {
         return ImportResult::Invalid;
     }
     query++;
@@ -278,9 +291,9 @@ ImportResult importUri(const char* uri, Account& account) {
     crypto_wipe(secret, sizeof(secret));
     if (!hasSecret) return ImportResult::Invalid;
 
-    char issuer[NAME_SIZE] = {};
+    char issuer[2 * NAME_SIZE] = {};
     value = findParameter(query, "issuer", length);
-    if (value != nullptr && percentDecode(value, length, true, issuer, sizeof(issuer)) < 0) return ImportResult::Invalid;
+    if (value != nullptr && percentDecode(value, length, true, issuer, sizeof(issuer), true) < 0) return ImportResult::Invalid;
 
     char option[16];
     bool broken = false;

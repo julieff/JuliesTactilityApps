@@ -242,6 +242,34 @@ static void testLongNames() {
     assert(collected.count == 1 && strlen(collected.accounts[0].name) == 94);
 }
 
+/** A link cuts long texts as a transfer code does. */
+static void testLongLinkNames() {
+    Account account;
+    const std::string query = "?secret=MZXW6YTBOI";
+    const std::string split = std::string(94, 'a') + "%C3%A9";
+    assert(importUri(("otpauth://totp/" + split + std::string(200, 'b') + query).c_str(), account) == ImportResult::Ok);
+    assert(std::string(account.name) == std::string(94, 'a'));
+    assert(importUri(("otpauth://totp/bob" + query + "&issuer=" + split + std::string(200, 'b')).c_str(), account) == ImportResult::Ok);
+    assert(std::string(account.name) == std::string(94, 'a'));
+    // What is cut off must still be valid
+    assert(importUri(("otpauth://totp/" + std::string(300, 'a') + "%zz" + query).c_str(), account) == ImportResult::Invalid);
+    // A secret is never cut
+    assert(importUri(("otpauth://totp/bob?secret=" + std::string(400, 'A')).c_str(), account) == ImportResult::Invalid);
+}
+
+static void testFindNumber() {
+    uint32_t value = 0;
+    assert(findNumber("w=640&h=480", "w", 21, 640, value) && value == 640);
+    assert(findNumber("w=640&h=480", "h", 21, 640, value) && value == 480);
+    assert(findNumber("tw=300&w=100", "w", 21, 640, value) && value == 100);
+    assert(!findNumber("tw=300", "w", 21, 640, value));
+    assert(!findNumber("w=641", "w", 21, 640, value));
+    assert(!findNumber("w=99999999999999999999", "w", 21, 640, value));
+    assert(!findNumber("w=-30", "w", 21, 640, value));
+    assert(!findNumber("w=", "w", 21, 640, value));
+    assert(!findNumber("", "w", 21, 640, value));
+}
+
 static void testEncodedOptions() {
     Account account;
     assert(importUri("otpauth://totp/bob?secret=MZXW6YTBOI&digits=%38&period=%360&algorithm=SHA%32%356", account) == ImportResult::Ok);
@@ -268,6 +296,8 @@ int main() {
     testProtobuf();
     testBase64();
     testLongNames();
+    testLongLinkNames();
+    testFindNumber();
     testEncodedOptions();
     testBase32();
     testTotp();

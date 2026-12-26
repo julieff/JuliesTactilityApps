@@ -2,7 +2,6 @@
 #include "WebAdd.h"
 
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include <tactility/device.h>
@@ -10,6 +9,7 @@
 
 #include <crypt/crypt.h>
 
+#include "Import.h"
 #include "Inbox.h"
 #include "Memory.h"
 #include "QrDecoder.h"
@@ -22,7 +22,9 @@ namespace {
 constexpr uint16_t PORT = 8080;
 constexpr uint32_t SERVER_STACK = 12288;
 constexpr size_t TEXT_MAX = 8192 + NAME_SIZE;
-constexpr int IMAGE_SIDE_MAX = 640;
+// The smallest QR code has 21 modules
+constexpr uint32_t IMAGE_SIDE_MIN = 21;
+constexpr uint32_t IMAGE_SIDE_MAX = 640;
 constexpr int ADDRESS_ATTEMPTS = 30;
 // Without characters that look alike
 constexpr char ALPHABET[] = "abcdefghjkmnpqrstuvwxyz23456789";
@@ -107,22 +109,18 @@ void onImageText(const char* text, void* context) {
     if (added >= 0) result->added = (result->added < 0 ? 0 : result->added) + added;
 }
 
-int querySide(const char* query, const char* key) {
-    const char* at = strstr(query, key);
-    return at == nullptr ? 0 : atoi(at + strlen(key));
-}
-
 error_t onImage(HttpServerRequest* request, void* context) {
     char query[48] = {};
     http_server_request_get_query(request, query, sizeof(query));
-    const int width = querySide(query, "w=");
-    const int height = querySide(query, "h=");
-    if (width < 21 || height < 21 || width > IMAGE_SIDE_MAX || height > IMAGE_SIDE_MAX ||
+    uint32_t width = 0;
+    uint32_t height = 0;
+    if (!findNumber(query, "w", IMAGE_SIDE_MIN, IMAGE_SIDE_MAX, width) ||
+        !findNumber(query, "h", IMAGE_SIDE_MIN, IMAGE_SIDE_MAX, height) ||
         http_server_request_get_content_length(request) != static_cast<uint64_t>(width) * height) {
         return http_server_request_send_error(request, 400, "Unexpected picture size.");
     }
     QrDecoder decoder;
-    uint8_t* image = decoder.begin(width, height);
+    uint8_t* image = decoder.begin(static_cast<int>(width), static_cast<int>(height));
     if (image == nullptr) return http_server_request_send_error(request, 507, "The device is out of memory for this picture.");
     if (!receiveBody(request, image, static_cast<size_t>(width) * height)) {
         return http_server_request_send_error(request, 400, "Incomplete request.");
