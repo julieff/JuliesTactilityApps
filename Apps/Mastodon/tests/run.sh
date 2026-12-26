@@ -3,7 +3,7 @@
 # TACTILITY_SDK_PATH is the SDK root (with sdk/<version>/), ~/.tactility by default.
 set -e
 cd "$(dirname "$0")/.."
-version=${TACTILITY_SDK_VERSION:-0.10.0-beta.1}
+version=${TACTILITY_SDK_VERSION:-0.11.0-dev}
 sdk="${TACTILITY_SDK_PATH:-$HOME/.tactility}/sdk/$version/platform-linux-$(uname -m)/TactilitySDK"
 json="$sdk/Modules/json-stream-module"
 http="$sdk/Modules/http-module/include"

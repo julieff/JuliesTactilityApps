@@ -10,6 +10,7 @@
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/qr.h>
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl_window_manager/window_manager.h>
 
 #include <algorithm>
 
@@ -109,7 +110,7 @@ lv_obj_t* createRow(lv_obj_t* parent) {
 }
 
 lv_obj_t* createToolbar(App* app, const char* title, bool back) {
-    auto* toolbar = lvgl_toolbar_create(app->container, title);
+    auto* toolbar = window_manager_toolbar_create(app->container, app->appInstanceId, title);
     if (back) {
         lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onClicked<ActionType::Back>, app);
     } else {

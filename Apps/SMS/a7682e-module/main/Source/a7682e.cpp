@@ -8,9 +8,7 @@
 #include "SendPolicy.h"
 #include "SmsSettings.h"
 
-#include <app/manager.h>
 #include <app/paths.h>
-#include <app/start.h>
 #include <notification/notification.h>
 
 #include <tactility/device.h>
@@ -75,7 +73,6 @@ struct ModemState {
     std::atomic<bool> initialized { false };
     std::atomic<bool> historyReady { false };
     std::atomic<bool> storageFailed { false };
-    std::atomic<uint32_t> openRequest { 0 };
     std::atomic<error_t> lastSendError { ERROR_NONE };
     std::atomic<uint32_t> sentMessages { 0 };
     std::atomic<uint8_t> inFlight { 0 };
@@ -124,13 +121,6 @@ struct PendingFinish {
 };
 PendingFinish pendingFinish;
 uint32_t notificationIds[NOTIFICATION_ID_MEMORY] {};
-struct NotificationTarget {
-    uint32_t token;
-    uint32_t identity;
-    char number[A7682E_PHONE_NUMBER_MAX + 1];
-};
-NotificationTarget notificationTargets[NOTIFICATION_ID_MEMORY] {};
-uint32_t nextNotificationToken = 0;
 size_t nextNotificationSlot = 0;
 Device uartDevice {};
 Device modemDevice {};
@@ -476,15 +466,6 @@ bool initHistory(ModemState* modem) {
     return true;
 }
 
-// The notification system calls this on the UI task, so it only wakes the worker
-void onNotificationAction(uint32_t, void* data) {
-    state.openRequest.store(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(data)));
-    TaskHandle_t worker = state.worker;
-    if (worker != nullptr) {
-        xTaskNotifyGive(worker);
-    }
-}
-
 void postNotification(const char* number, const char* text) {
     lockMutex(state.controlMutex);
     const unsigned mode = state.settingsReady ? state.settings.notification : A7682E_NOTIFICATION_OFF;
@@ -493,16 +474,13 @@ void postNotification(const char* number, const char* text) {
     const bool generic = mode == A7682E_NOTIFICATION_GENERIC;
     NotificationContext context = notification_context_for_app(APP_ID, generic ? "New message" : text);
     notification_context_set_title(&context, generic ? "SMS" : number);
-    const NotificationTarget previousTarget = notificationTargets[nextNotificationSlot];
-    const uint32_t identity = history.identityOf(number);
-    if (identity != 0) {
-        do { ++nextNotificationToken; } while (nextNotificationToken == 0);
-        auto& target = notificationTargets[nextNotificationSlot];
-        target.token = nextNotificationToken;
-        target.identity = identity;
-        snprintf(target.number, sizeof(target.number), "%s", number);
-        notification_context_set_action(&context, onNotificationAction,
-                                        reinterpret_cast<void*>(static_cast<uintptr_t>(target.token)));
+    if (history.identityOf(number) != 0) {
+        char argument[A7682E_PHONE_NUMBER_MAX + 8];
+        snprintf(argument, sizeof(argument), "open:%s", number);
+        const error_t actionError = notification_context_set_app_action(&context, APP_ID, argument);
+        if (actionError != ERROR_NONE) {
+            LOG_W(TAG, "Could not set the notification action: %s", error_to_string(actionError));
+        }
     }
     uint32_t id = 0;
     const error_t error = notification_send(&context, &id);
@@ -510,7 +488,6 @@ void postNotification(const char* number, const char* text) {
         notificationIds[nextNotificationSlot] = id;
         nextNotificationSlot = (nextNotificationSlot + 1) % NOTIFICATION_ID_MEMORY;
     } else {
-        notificationTargets[nextNotificationSlot] = previousTarget;
         notification_context_destroy(&context);
         if (error != ERROR_NOT_ALLOWED) {
             LOG_W(TAG, "Could not send a notification: %s", error_to_string(error));
@@ -524,38 +501,6 @@ void dismissNotifications() {
             notification_dismiss(id);
             id = 0;
         }
-        for (auto& target : notificationTargets) target.token = 0;
-    }
-}
-
-// Starts the app on the conversation of a tapped notification. A running app is already showing its conversations.
-void handleOpenRequest() {
-    const uint32_t request = state.openRequest.exchange(0);
-    if (request == 0) return;
-    char number[A7682E_PHONE_NUMBER_MAX + 1] {};
-    uint32_t identity = 0;
-    for (const auto& target : notificationTargets) {
-        if (target.token == request) {
-            snprintf(number, sizeof(number), "%s", target.number);
-            identity = target.identity;
-            break;
-        }
-    }
-    if (number[0] == '\0' || history.identityOf(number) != identity || app_manager_is_running(APP_ID)) {
-        return;
-    }
-    char argument[A7682E_PHONE_NUMBER_MAX + 8];
-    snprintf(argument, sizeof(argument), "open:%s", number);
-    AppStartContext context;
-    error_t error = app_start_context_from_id(APP_ID, &context);
-    if (error == ERROR_NONE) {
-        const char* arguments[] = { argument };
-        app_start_context_set_arguments_ext(&context, 1, arguments);
-        AppInstanceId instance = 0;
-        error = app_start_with_context(&context, &instance);
-    }
-    if (error != ERROR_NONE) {
-        LOG_W(TAG, "Could not start the SMS app: %s", error_to_string(error));
     }
 }
 
@@ -1026,7 +971,6 @@ void sendWorker(void* argument) {
                 modem->retentionFailed.store(false);
             }
         }
-        handleOpenRequest();
         if (a7682e_power::radioAvailable(*modem) && untilNextPoll() == 0) {
             pollSignal(modem);
             if (!deletePending && modem->historyReady.load() && modem->powerRequested.load()) {
@@ -1376,7 +1320,6 @@ error_t startModem(Device* device) {
     state.inFlight.store(0);
     nextInboxSlot = 1;
     pendingFinish = PendingFinish {};
-    state.openRequest.store(0);
 
     if (xTaskCreate(sendWorker, "a7682e-send", 8192, &state, 5, &state.worker) != pdPASS) {
         releaseSyncObjects();
@@ -1399,7 +1342,7 @@ error_t stopModem(Device*) {
         }
         vTaskDelete(state.worker);
         state.worker = nullptr;
-        // The notifications call into this module, so they must be gone before it can be unloaded
+        // The app they open needs this module
         dismissNotifications();
     }
     state.historyReady.store(false);
@@ -1422,6 +1365,7 @@ Driver modemDriver {
     .probe = nullptr,
     .api = &A7682E_API,
     .device_type = &A7682E_DEVICE_TYPE,
+    .watch = nullptr,
     .internal = nullptr,
 };
 

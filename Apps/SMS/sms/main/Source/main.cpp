@@ -816,7 +816,7 @@ lv_obj_t* createSettingsCard(lv_obj_t* parent, const char* title = nullptr) {
 }
 
 void createSettingsPage(lv_obj_t* parent, AppContext* context) {
-    lv_obj_t* toolbar = lvgl_toolbar_create(parent, "SMS settings");
+    lv_obj_t* toolbar = window_manager_toolbar_create(parent, context->appId, "SMS settings");
     lv_obj_set_width(toolbar, LV_PCT(100));
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBack, context);
     lv_obj_t* content = createContent(parent);
@@ -943,7 +943,7 @@ void createThreadPage(lv_obj_t* parent, AppContext* context) {
         snprintf(number, sizeof(number), "%s", context->threadNumber);
         context->shownGeneration = context->messagesGeneration - 1;
     }
-    lv_obj_t* toolbar = lvgl_toolbar_create(parent, number);
+    lv_obj_t* toolbar = window_manager_toolbar_create(parent, context->appId, number);
     lv_obj_set_width(toolbar, LV_PCT(100));
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBack, context);
 
@@ -987,7 +987,7 @@ void createThreadPage(lv_obj_t* parent, AppContext* context) {
 }
 
 void createComposePage(lv_obj_t* parent, AppContext* context) {
-    lv_obj_t* toolbar = lvgl_toolbar_create(parent, "New SMS");
+    lv_obj_t* toolbar = window_manager_toolbar_create(parent, context->appId, "New SMS");
     lv_obj_set_width(toolbar, LV_PCT(100));
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBack, context);
     lv_obj_t* content = createContent(parent);
@@ -1180,7 +1180,8 @@ extern "C" int main(int argc, char* argv[]) {
                 break;
             }
         }
-        if (!shouldClose) {
+        // Loading marks messages as read, so it only happens while the user can see them
+        if (!shouldClose && window_manager_get_state(window) == WINDOW_STATE_GRANTED) {
             serviceThread(&context, loadBuffer, loadedRevision);
         }
     }

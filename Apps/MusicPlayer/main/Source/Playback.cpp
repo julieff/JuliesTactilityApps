@@ -577,8 +577,10 @@ void musicPlayerTaskEntry(void* param) {
 
 bool musicPlayerStartTask(MusicPlayerContext* context) {
     TaskHandle_t task = nullptr;
-    if (xTaskCreate(musicPlayerTaskEntry, PLAYBACK_TASK_NAME, PLAYBACK_TASK_STACK_BYTES, context, PLAYBACK_TASK_PRIORITY,
-                    &task) != pdPASS) return false;
+    // The simulator deadlocks when an app creates a task with a higher priority than its own
+    if (xTaskCreate(musicPlayerTaskEntry, PLAYBACK_TASK_NAME, PLAYBACK_TASK_STACK_BYTES, context,
+                    uxTaskPriorityGet(nullptr), &task) != pdPASS) return false;
+    vTaskPrioritySet(task, PLAYBACK_TASK_PRIORITY);
     context->task.store(task);
     return true;
 }

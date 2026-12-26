@@ -97,13 +97,14 @@ inline bool saveSettings(const Settings& settings) {
 
 struct FindContext {
     const char* name;
+    /** Holds a reference */
     Device* found;
 };
 
 inline bool findBacklight(Device* device, void* context) {
     auto* find = static_cast<FindContext*>(context);
     if (device->name != nullptr && strcmp(device->name, find->name) == 0) {
-        find->found = device;
+        if (device_get(device) == ERROR_NONE) find->found = device;
         return false;
     }
     return true;
@@ -117,7 +118,7 @@ inline bool findBacklight(Device* device, void* context) {
 inline Device* acquireBacklight(const char* name) {
     FindContext find { name, nullptr };
     device_for_each_of_type(&BACKLIGHT_TYPE, &find, findBacklight);
-    if (find.found == nullptr || device_get(find.found) != ERROR_NONE) {
+    if (find.found == nullptr) {
         return nullptr;
     }
     if (!device_is_ready(find.found) && device_start(find.found) != ERROR_NONE) {
