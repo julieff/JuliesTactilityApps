@@ -23,7 +23,7 @@ jobs:
       id-token: write
     with:
       target: s3
-      publish_branches: main beta
+      publish_branches: main beta stable
       endpoint_url: https://s3.julieff7.ynh.fr
       region: garage
       bucket: apps
