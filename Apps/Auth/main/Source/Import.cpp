@@ -29,7 +29,7 @@ int hexValue(char c) {
 }
 
 /**
- * @param[in] cut keep the start of a result that doesn't fit
+ * @param[in] cut drop leading spaces and keep the start of a result that doesn't fit
  * @return the decoded length, or -1 on a broken escape, a zero byte or, without cut, a result that doesn't fit
  */
 int percentDecode(const char* text, size_t length, bool plusIsSpace, char* out, size_t capacity, bool cut = false) {
@@ -46,6 +46,7 @@ int percentDecode(const char* text, size_t length, bool plusIsSpace, char* out, 
         } else if (c == '+' && plusIsSpace) {
             c = ' ';
         }
+        if (cut && written == 0 && c == ' ') continue;
         if (written + 1 >= capacity) {
             if (!cut) return -1;
             continue;
@@ -180,9 +181,13 @@ bool readField(const uint8_t*& position, const uint8_t* end, Field& field) {
     return true;
 }
 
+/** Copies the start of a text, without leading spaces. */
 void copyText(const Field& field, char* out, size_t capacity) {
-    const size_t length = field.length < capacity ? field.length : capacity - 1;
-    if (length > 0) memcpy(out, field.bytes, length);
+    size_t start = 0;
+    while (start < field.length && field.bytes[start] == ' ') start++;
+    const size_t left = field.length - start;
+    const size_t length = left < capacity ? left : capacity - 1;
+    if (length > 0) memcpy(out, field.bytes + start, length);
     out[length] = '\0';
 }
 

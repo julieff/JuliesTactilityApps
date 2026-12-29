@@ -134,7 +134,7 @@ static void testStatesAndUnreadAreStored() {
     history.append("+31600000000", "hi", A7682E_MESSAGE_UNREAD, 5, false, nullptr, nullptr);
     assert(history.setState("+31600000000", sendingId, A7682E_MESSAGE_SENT));
     assert(!history.setState("+31600000000", sendingId, A7682E_MESSAGE_UNREAD)); // direction can't change
-    assert(history.markRead("+31600000000"));
+    assert(history.markRead("+31600000000", UINT32_MAX));
     auto messages = load(history, "+31600000000");
     assert(messages[0].state == A7682E_MESSAGE_SENT);
     assert(messages[1].state == A7682E_MESSAGE_READ);
@@ -181,7 +181,7 @@ static void testOpenErrorIsNotMissingConversation() {
     A7682eMessage message {};
     size_t count = 0;
     assert(!history.messages("1", &message, 1, &count));
-    assert(!history.markRead("1"));
+    assert(!history.markRead("1", UINT32_MAX));
     assert(!history.append("1", "test", A7682E_MESSAGE_SENT, 0, false, nullptr, nullptr));
     bool missing = false;
     assert(!history.setState("1", 1, A7682E_MESSAGE_SENT, &missing) && !missing);
@@ -550,6 +550,45 @@ static void testDeleteProtectsPendingAndQueuedMessages() {
     assert(!std::filesystem::exists(std::filesystem::path(directory) / "c_1000.bin.pdu"));
 }
 
+static void testMarkReadStopsAtTheLastShownMessage() {
+    const std::string directory = makeDirectory("sms-history-test-mark-read");
+    History history;
+    history.configure(directory.c_str());
+    uint32_t shown = 0;
+    assert(history.append("1000", "shown", A7682E_MESSAGE_UNREAD, 1, false, &shown, nullptr));
+    assert(history.append("1000", "arrived later", A7682E_MESSAGE_UNREAD, 2, false, nullptr, nullptr));
+    assert(history.markRead("1000", shown));
+    const auto messages = load(history, "1000");
+    assert(messages.size() == 2);
+    assert(messages[0].state == A7682E_MESSAGE_READ && messages[1].state == A7682E_MESSAGE_UNREAD);
+
+    // A conversation that replaced the shown one stays unread
+    while (history.deleteOne("1000") == History::DeleteResult::Removed) {}
+    assert(history.identityOf("1000") == 0);
+    assert(history.append("1000", "replacement", A7682E_MESSAGE_UNREAD, 3, false, nullptr, nullptr));
+    assert(history.markRead("1000", shown));
+    assert(load(history, "1000")[0].state == A7682E_MESSAGE_UNREAD);
+}
+
+static void testReplacedConversationHasAnotherIdentity() {
+    const std::string directory = makeDirectory("sms-history-test-identity");
+    History history;
+    history.configure(directory.c_str());
+    A7682eConversation conversation {};
+    size_t count = 0;
+    assert(history.append("1000", "first", A7682E_MESSAGE_UNREAD, 1, false, nullptr, nullptr));
+    history.conversations(&conversation, 1, &count);
+    const uint32_t original = conversation.identity;
+    assert(count == 1 && original != 0 && original == history.identityOf("1000"));
+    assert(history.append("1000", "second", A7682E_MESSAGE_UNREAD, 2, false, nullptr, nullptr));
+    history.conversations(&conversation, 1, &count);
+    assert(conversation.identity == original);
+    while (history.deleteOne("1000") == History::DeleteResult::Removed) {}
+    assert(history.append("1000", "replacement", A7682E_MESSAGE_UNREAD, 3, false, nullptr, nullptr));
+    history.conversations(&conversation, 1, &count);
+    assert(count == 1 && conversation.identity != 0 && conversation.identity != original);
+}
+
 static void testQueuedConversationsCannotBeEvicted() {
     const std::string directory = makeDirectory("sms-history-test-queued-eviction");
     History history;
@@ -584,5 +623,7 @@ int main() {
     testActiveOutgoingRetentionAndMissingResult();
     testTrimProtectsPendingAndQueuedMessages();
     testDeleteProtectsPendingAndQueuedMessages();
+    testMarkReadStopsAtTheLastShownMessage();
+    testReplacedConversationHasAnotherIdentity();
     testQueuedConversationsCannotBeEvicted();
 }

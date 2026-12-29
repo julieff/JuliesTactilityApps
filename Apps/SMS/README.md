@@ -69,14 +69,16 @@ The modem module does the work, so it also runs while the app is closed:
   the app has never been opened.
   Tapping it starts the app on that conversation. When the app is already open,
   it starts once more, and closing it returns to the one below. If the
-  conversation was deleted meanwhile, it opens empty. Messages that could not be saved stay in that storage and
-  are retried.
+  conversation was deleted meanwhile, it opens empty. If a new conversation with
+  the same number replaced it, the conversation list opens instead. Messages
+  that could not be saved stay in that storage and are retried.
 - **Storage**: conversations are saved in the app's data directory
   (`<data>/appdata/julieff.sms/conversations`, one file per conversation) and
   survive reboots. The selected retention limit is at most **200 messages per
   conversation**. At most **32 conversations** are kept; a new
   one replaces the least recently active conversation.
-- **Unread** conversations show a count and envelope in the list until opened.
+- **Unread** conversations show a count and envelope in the list until their
+  messages are shown.
 
 Limitations:
 

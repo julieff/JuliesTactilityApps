@@ -240,6 +240,14 @@ static void testLongNames() {
     const std::string label = std::string(94, 'a') + "\xc3\xa9";
     assert(migrate(base64(field(1, field(1, "foobar") + field(2, label))), collected) == ImportResult::Ok);
     assert(collected.count == 1 && strlen(collected.accounts[0].name) == 94);
+    // Leading spaces don't count towards the limit
+    collected = {};
+    assert(migrate(base64(field(1, field(1, "foobar") + field(2, std::string(200, ' ') + "bob"))), collected) == ImportResult::Ok);
+    assert(std::string(collected.accounts[0].name) == "bob");
+    collected = {};
+    const std::string accented = std::string(90, 'a') + "\xC3\xA9";
+    assert(migrate(base64(field(1, field(1, "foobar") + field(2, std::string(100, ' ') + accented))), collected) == ImportResult::Ok);
+    assert(std::string(collected.accounts[0].name) == accented);
 }
 
 /** A link cuts long texts as a transfer code does. */
@@ -251,6 +259,13 @@ static void testLongLinkNames() {
     assert(std::string(account.name) == std::string(94, 'a'));
     assert(importUri(("otpauth://totp/bob" + query + "&issuer=" + split + std::string(200, 'b')).c_str(), account) == ImportResult::Ok);
     assert(std::string(account.name) == std::string(94, 'a'));
+    // Leading spaces don't count towards the limit
+    std::string spaces;
+    for (int i = 0; i < 100; i++) spaces += "%20";
+    assert(importUri(("otpauth://totp/" + spaces + spaces + "bob" + query).c_str(), account) == ImportResult::Ok);
+    assert(std::string(account.name) == "bob");
+    assert(importUri(("otpauth://totp/" + spaces + std::string(90, 'a') + "%C3%A9" + query).c_str(), account) == ImportResult::Ok);
+    assert(std::string(account.name) == std::string(90, 'a') + "\xC3\xA9");
     // What is cut off must still be valid
     assert(importUri(("otpauth://totp/" + std::string(300, 'a') + "%zz" + query).c_str(), account) == ImportResult::Invalid);
     // A secret is never cut

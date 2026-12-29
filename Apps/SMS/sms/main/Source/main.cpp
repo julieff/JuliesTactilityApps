@@ -29,6 +29,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -67,6 +68,8 @@ struct AppContext {
     bool threadLoadFailed = false;
     std::vector<A7682eMessage> messages;
     uint32_t messagesGeneration = 0;
+    // Newest unread message that the window shows, 0 when there is none
+    uint32_t shownUnreadId = 0;
 
     // Only used on the LVGL thread
     lv_obj_t* root = nullptr;
@@ -217,6 +220,7 @@ void openThread(AppContext* context, const char* number) {
         context->messages.clear();
         context->threadDirty = true;
         context->threadLoadFailed = false;
+        context->shownUnreadId = 0;
         context->messagesGeneration++;
     }
     context->sendResult[0] = '\0';
@@ -519,7 +523,9 @@ void refreshThread(AppContext* context) {
         }
         for (const auto& message : context->messages) {
             addBubble(context->threadBox, message, context->threadNumber);
+            if (message.state == A7682E_MESSAGE_UNREAD) context->shownUnreadId = message.id;
         }
+        if (context->shownUnreadId != 0) wakeAppTask(context);
     }
     lv_obj_update_layout(context->threadBox);
     lv_obj_scroll_to_y(context->threadBox, scrollToBottom ? LV_COORD_MAX : scrollY, LV_ANIM_OFF);
@@ -1132,13 +1138,39 @@ void serviceThread(AppContext* context, std::vector<A7682eMessage>& buffer, uint
 
     if (error != ERROR_NONE) return;
     loadedRevision = status.history_revision;
-    for (size_t i = 0; i < count; ++i) {
-        if (buffer[i].state == A7682E_MESSAGE_UNREAD) {
-            // This changes the revision, so the conversation is loaded again with its messages as read
-            context->modemApi->mark_read(context->modem, number);
-            break;
-        }
+}
+
+// Marks the messages that the window showed as read. This is file I/O, so it runs on the app task.
+void markShownRead(AppContext* context) {
+    char number[A7682E_PHONE_NUMBER_MAX + 1];
+    uint32_t lastId = 0;
+    {
+        std::lock_guard lock(context->threadMutex);
+        snprintf(number, sizeof(number), "%s", context->threadNumber);
+        lastId = context->shownUnreadId;
+        context->shownUnreadId = 0;
     }
+    // This changes the revision, so the conversation is loaded again with its messages as read
+    if (lastId != 0) context->modemApi->mark_read(context->modem, number, lastId);
+}
+
+// Opens the conversation of a tapped notification, from an "<identity>:<number>" argument.
+// The list stays open when another conversation with the same number replaced it.
+void openFromNotification(AppContext* context, const char* argument) {
+    char* end = nullptr;
+    const unsigned long identity = strtoul(argument, &end, 10);
+    if (end == argument || *end != ':') return;
+    const char* number = end + 1;
+    std::vector<A7682eConversation> conversations(A7682E_HISTORY_CONVERSATIONS);
+    size_t count = 0;
+    if (context->modemApi->get_conversations(context->modem, conversations.data(), conversations.size(),
+                                             &count) != ERROR_NONE) {
+        return;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(conversations[i].number, number) == 0 && conversations[i].identity != identity) return;
+    }
+    openThread(context, number);
 }
 
 } // namespace
@@ -1160,7 +1192,7 @@ extern "C" int main(int argc, char* argv[]) {
     for (int i = 0; i < argc; ++i) {
         if (argv[i] != nullptr && strncmp(argv[i], OPEN_ARGUMENT_PREFIX, sizeof(OPEN_ARGUMENT_PREFIX) - 1) == 0 &&
             context.modem != nullptr) {
-            openThread(&context, argv[i] + sizeof(OPEN_ARGUMENT_PREFIX) - 1);
+            openFromNotification(&context, argv[i] + sizeof(OPEN_ARGUMENT_PREFIX) - 1);
             break;
         }
     }
@@ -1180,7 +1212,8 @@ extern "C" int main(int argc, char* argv[]) {
                 break;
             }
         }
-        // Loading marks messages as read, so it only happens while the user can see them
+        markShownRead(&context);
+        // A buried window shows nothing, so its conversation is loaded when it's back on top
         if (!shouldClose && window_manager_get_state(window) == WINDOW_STATE_GRANTED) {
             serviceThread(&context, loadBuffer, loadedRevision);
         }

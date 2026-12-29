@@ -75,7 +75,7 @@ MusicPlayer's `LinuxMp3DecoderTests.cpp` must be linked with `main/Source/LinuxM
 
 ## CI and publishing
 
-`.github/workflows/main.yml` calls the reusable workflow of `TactilityAppPublisher` (a git submodule that is also the local copy of the publisher). It builds every app on every platform, which is ESP-IDF in a container for ESP targets and ARM emulation for `linux-aarch64`. Pushes to `main` publish to `apps/develop/<major>/` and pushes to `beta` to `apps/beta/<major>/` on S3 storage. Pushes to `stable` only build.
+`.github/workflows/main.yml` calls the reusable workflow of `TactilityAppPublisher` (a git submodule that is also the local copy of the publisher). It builds every app on every platform, which is ESP-IDF in a container for ESP targets and ARM emulation for `linux-aarch64`. Pushes to `main` publish to `apps/develop/<version>/` and pushes to `beta` to `apps/beta/<version>/` on S3 storage. `<version>` is the major version of the SDK, or its major and minor version before 1.0.0: `apps/develop/0.11/` and `apps/beta/0.11/` for SDK 0.11. Pushes to `stable` only build.
 
 - **Pull requests fail unless every changed app has a higher `version.code` and a different `version.name` in its manifest.** Bump both when you change an app, once per round of work (see `key-conventions.md`).
 - All apps in one build must belong to the same catalog, which is set by their SDK version.

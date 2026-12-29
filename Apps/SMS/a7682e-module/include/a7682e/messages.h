@@ -38,6 +38,11 @@ struct A7682eMessage {
 
 struct A7682eConversation {
     char number[A7682E_PHONE_NUMBER_MAX + 1];
+    /**
+     * Never 0 and not kept across restarts. A conversation that replaces a removed one with the same number gets
+     * another identity.
+     */
+    uint32_t identity;
     uint32_t last_id;
     uint32_t count;
     uint32_t unread;

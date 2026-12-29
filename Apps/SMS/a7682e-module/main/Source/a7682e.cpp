@@ -474,9 +474,10 @@ void postNotification(const char* number, const char* text) {
     const bool generic = mode == A7682E_NOTIFICATION_GENERIC;
     NotificationContext context = notification_context_for_app(APP_ID, generic ? "New message" : text);
     notification_context_set_title(&context, generic ? "SMS" : number);
-    if (history.identityOf(number) != 0) {
-        char argument[A7682E_PHONE_NUMBER_MAX + 8];
-        snprintf(argument, sizeof(argument), "open:%s", number);
+    const uint32_t identity = history.identityOf(number);
+    if (identity != 0) {
+        char argument[A7682E_PHONE_NUMBER_MAX + 20];
+        snprintf(argument, sizeof(argument), "open:%lu:%s", static_cast<unsigned long>(identity), number);
         const error_t actionError = notification_context_set_app_action(&context, APP_ID, argument);
         if (actionError != ERROR_NONE) {
             LOG_W(TAG, "Could not set the notification action: %s", error_to_string(actionError));
@@ -1621,7 +1622,7 @@ error_t a7682e_get_messages(Device* device, const char* phoneNumber, A7682eMessa
     return read ? ERROR_NONE : ERROR_RESOURCE;
 }
 
-error_t a7682e_mark_read(Device* device, const char* phoneNumber) {
+error_t a7682e_mark_read(Device* device, const char* phoneNumber, uint32_t lastId) {
     if (device == nullptr || phoneNumber == nullptr || strlen(phoneNumber) > A7682E_PHONE_NUMBER_MAX ||
         device_get_type(device) != &A7682E_DEVICE_TYPE) {
         return ERROR_INVALID_ARGUMENT;
@@ -1631,7 +1632,7 @@ error_t a7682e_mark_read(Device* device, const char* phoneNumber) {
         return ERROR_INVALID_STATE;
     }
     lockMutex(modem->fileMutex);
-    const bool marked = history.markRead(phoneNumber);
+    const bool marked = history.markRead(phoneNumber, lastId);
     unlockMutex(modem->fileMutex);
     return marked ? ERROR_NONE : ERROR_RESOURCE;
 }
