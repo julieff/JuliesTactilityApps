@@ -78,7 +78,9 @@ The modem module does the work, so it also runs while the app is closed:
   conversation**. At most **32 conversations** are kept; a new
   one replaces the least recently active conversation.
 - **Unread** conversations show a count and envelope in the list until their
-  messages are shown.
+  messages are shown. Opening a conversation marks all its messages as read,
+  also those that are scrolled out of view. If that can't be saved, it is
+  retried while the app is open.
 
 Limitations:
 

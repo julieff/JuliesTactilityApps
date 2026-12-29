@@ -1,4 +1,5 @@
 #include "MissingModem.h"
+#include "PendingReads.h"
 
 #include <app/event.h>
 #include <app/install.h>
@@ -1141,17 +1142,16 @@ void serviceThread(AppContext* context, std::vector<A7682eMessage>& buffer, uint
 }
 
 // Marks the messages that the window showed as read. This is file I/O, so it runs on the app task.
-void markShownRead(AppContext* context) {
-    char number[A7682E_PHONE_NUMBER_MAX + 1];
-    uint32_t lastId = 0;
+void markShownRead(AppContext* context, PendingReads& pendingReads) {
     {
         std::lock_guard lock(context->threadMutex);
-        snprintf(number, sizeof(number), "%s", context->threadNumber);
-        lastId = context->shownUnreadId;
+        if (context->shownUnreadId != 0) pendingReads.add(context->threadNumber, context->shownUnreadId);
         context->shownUnreadId = 0;
     }
     // This changes the revision, so the conversation is loaded again with its messages as read
-    if (lastId != 0) context->modemApi->mark_read(context->modem, number, lastId);
+    pendingReads.flush([context](const char* number, uint32_t lastId) {
+        return context->modemApi->mark_read(context->modem, number, lastId) == ERROR_NONE;
+    });
 }
 
 // Opens the conversation of a tapped notification, from an "<identity>:<number>" argument.
@@ -1202,6 +1202,7 @@ extern "C" int main(int argc, char* argv[]) {
 
     std::vector<A7682eMessage> loadBuffer(A7682E_HISTORY_MESSAGES_PER_CONVERSATION);
     uint32_t loadedRevision = 0;
+    PendingReads pendingReads;
     bool shouldClose = false;
     while (!shouldClose) {
         task_event_group_wait_any(&context.events, nullptr, pdMS_TO_TICKS(UI_REFRESH_MS));
@@ -1212,7 +1213,7 @@ extern "C" int main(int argc, char* argv[]) {
                 break;
             }
         }
-        markShownRead(&context);
+        markShownRead(&context, pendingReads);
         // A buried window shows nothing, so its conversation is loaded when it's back on top
         if (!shouldClose && window_manager_get_state(window) == WINDOW_STATE_GRANTED) {
             serviceThread(&context, loadBuffer, loadedRevision);
