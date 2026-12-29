@@ -10,6 +10,7 @@
 #include <lvgl/widgets/card.h>
 #include <lvgl/widgets/text_button.h>
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl_window_manager/window_manager.h>
 
 #include <tactility/device.h>
 #include <tactility/drivers/audio_codec.h>
@@ -529,7 +530,7 @@ void showView(MusicPlayerContext* context, MusicPlayerView view) {
 }
 
 void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coord_t padding) {
-    auto* toolbar = lvgl_toolbar_create(parent, "Music Player Settings");
+    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "Music Player Settings");
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBackPressed, context);
 
     auto* content = lv_obj_create(parent);
@@ -655,7 +656,7 @@ void createMiniPlayer(lv_obj_t* parent, MusicPlayerContext* context) {
 }
 
 void createLibraryWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coord_t padding) {
-    auto* toolbar = lvgl_toolbar_create(parent, "Music Player");
+    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "Music Player");
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, context);
     lvgl_toolbar_add_text_button_action(toolbar, LV_SYMBOL_SETTINGS, onSettingsPressed, context);
 
@@ -707,7 +708,7 @@ void createWidgetsImpl(lv_obj_t* parent, MusicPlayerContext* context) {
         return;
     }
 
-    auto* toolbar = lvgl_toolbar_create(parent, "Now Playing");
+    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "Now Playing");
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBackPressed, context);
     lvgl_toolbar_add_text_button_action(toolbar, LV_SYMBOL_SETTINGS, onSettingsPressed, context);
 

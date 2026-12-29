@@ -86,7 +86,7 @@ struct A7682eApi {
                                  size_t capacity, size_t* out_count);
     error_t (*get_messages)(struct Device* device, const char* phone_number,
                             struct A7682eMessage* out_messages, size_t capacity, size_t* out_count);
-    error_t (*mark_read)(struct Device* device, const char* phone_number);
+    error_t (*mark_read)(struct Device* device, const char* phone_number, uint32_t last_id);
     error_t (*set_power)(struct Device* device, bool enabled);
     error_t (*set_settings)(struct Device* device, const struct A7682eSettings* settings);
     error_t (*delete_conversation)(struct Device* device, const char* number);
@@ -127,8 +127,9 @@ error_t a7682e_get_messages(struct Device* device, const char* phone_number,
 
 /**
  * Mark the received messages of a conversation as read. Writes a file: don't call it on the UI thread.
+ * @param[in] last_id the newest message that the user has seen. Messages with a higher id stay unread.
  */
-error_t a7682e_mark_read(struct Device* device, const char* phone_number);
+error_t a7682e_mark_read(struct Device* device, const char* phone_number, uint32_t last_id);
 
 /** Request a persistent power change without blocking on storage or modem I/O. */
 error_t a7682e_set_power(struct Device* device, bool enabled);

@@ -20,7 +20,7 @@ Select an account to delete it.
 
 - The clock of the device must be right, or the codes are rejected. The app warns until the time has been synced over Wi-Fi or GPS since the device started. When the date is obviously unset, it shows no codes.
 - Wi-Fi for the web page.
-- SDK and firmware 0.10.0 or newer.
+- SDK and firmware 0.11.0 or newer.
 
 ## Keep your recovery codes
 

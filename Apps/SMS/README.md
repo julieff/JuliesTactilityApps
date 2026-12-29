@@ -14,7 +14,7 @@ delivery.
 
 When there is no modem, the app says whether the device booted in safe mode, the
 modem driver failed to load, or no modem was found. The app needs SDK and
-firmware 0.10.0 or newer.
+firmware 0.11.0 or newer.
 
 The settings button beside + opens a modem power switch. Its setting is saved
 across reboots; the modem is enabled by default for a new installation. Saved
@@ -67,15 +67,20 @@ The modem module does the work, so it also runs while the app is closed:
   notification is posted for every new message unless notifications are off.
   This includes messages already in that store before installation, even if
   the app has never been opened.
-  Tapping it starts the app on that conversation (when the app is already
-  open, nothing happens). Messages that could not be saved stay in that storage and
-  are retried.
+  Tapping it starts the app on that conversation. When the app is already open,
+  it starts once more, and closing it returns to the one below. If the
+  conversation was deleted meanwhile, it opens empty. If a new conversation with
+  the same number replaced it, the conversation list opens instead. Messages
+  that could not be saved stay in that storage and are retried.
 - **Storage**: conversations are saved in the app's data directory
   (`<data>/appdata/julieff.sms/conversations`, one file per conversation) and
   survive reboots. The selected retention limit is at most **200 messages per
   conversation**. At most **32 conversations** are kept; a new
   one replaces the least recently active conversation.
-- **Unread** conversations show a count and envelope in the list until opened.
+- **Unread** conversations show a count and envelope in the list until their
+  messages are shown. Opening a conversation marks all its messages as read,
+  also those that are scrolled out of view. If that can't be saved, it is
+  retried while the app is open.
 
 Limitations:
 
