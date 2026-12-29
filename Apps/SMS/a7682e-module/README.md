@@ -47,7 +47,9 @@ it):
   Existing messages in the preferred store are also imported and deleted
   automatically, including before the app is opened;
 - posts full or generic notifications, or suppresses them, according to the
-  setting. Generic notifications still open the conversation. Changing the
+  setting. Generic notifications still open the conversation. The action carries
+  the identity of the conversation, so the app can tell when another one with
+  the same number replaced it. Changing the
   setting does not alter already posted notifications. Notifications are
   dismissed when the module stops.
 
@@ -101,8 +103,8 @@ finishes. If the deletion intent cannot be read, inbox polling and new sends
 are held until it can be checked. File removal is not secure erasure.
 
 The API (`a7682e/sms.h`) exports the conversations from memory (safe on the UI
-thread) and reads a conversation or marks it read with file I/O (don't call
-these on the UI thread).
+thread) and reads a conversation or marks it read up to a given message with
+file I/O (don't call these on the UI thread).
 
 This module is built as the `a7682e-module` binary and included in the SMS app
 package. Tactility starts package modules when the package is installed or
@@ -116,7 +118,8 @@ For SIM readiness and signal tests, compile `tests/SignalTests.cpp` with
 For power-setting tests, compile `tests/PowerSettingsTests.cpp` with the same
 include paths as the history test and execute the result.
 Compile `tests/MissingModemTests.cpp` with `g++ -std=c++17` to test the message
-for a missing modem. Use the history test's command with `tests/PowerServiceTests.cpp` to test the power
+for a missing modem, and `tests/PendingReadsTests.cpp` in the same way to test
+that marking messages as read is retried. Use the history test's command with `tests/PowerServiceTests.cpp` to test the power
 controller with simulated storage and hardware.
 The same include paths also work for `SmsSettingsTests.cpp`,
 `DeleteIntentTests.cpp`, `DiagnosticsTests.cpp` and `SendPolicyTests.cpp`.

@@ -68,7 +68,7 @@ The app reports connection, certificate, rate-limit (HTTP 429), authorization (H
 ## Requirements
 
 - Wi-Fi with internet access, a phone on the same network for signing in without typing a code, and a server that runs the Mastodon API (Mastodon 4.0 or newer for filters)
-- A Tactility firmware with the HTTP client and server (`http-module`), the Wi-Fi driver, the JSON reader (`json-stream-module`), `crypt-module`, the QR view (`lvgl_qr_*`) and, for attaching photos, the window manager's file dialog, which the 0.10.0 SDK has
+- A Tactility firmware with the HTTP client and server (`http-module`), the Wi-Fi driver, the JSON reader (`json-stream-module`), `crypt-module`, the QR view (`lvgl_qr_*`) and, for attaching photos, the window manager's file dialog, which the 0.11.0 SDK has
 - A keyboard for typing the server, the code and posts, either the device's own or Tactility's on-screen keyboard
 
 The app is built for ESP32-S3, ESP32-P4, ESP32-S31 and the Linux simulator (x86-64 and AArch64). Plain ESP32 isn't supported, as timelines need more memory than it has without PSRAM. Signing in by scanning the QR code (with the redirect to the device) and signing out have been tried on a LilyGO T-Deck Max (ESP32-S3) with mstdn.social. Photos, profile pictures and photo uploads haven't been tried on a device or against a real server yet. The app has been built for esp32s3 and linux-x86_64; the other targets are left to CI.
@@ -86,4 +86,4 @@ The simulator SDK doesn't add the headers of `json-stream-module` by itself, so 
 
 ## Tests
 
-`tests/run.sh` builds and runs host tests of PKCE, form encoding and server addresses, the HTML-to-text conversion, the checks of the browser's redirect (state, code and errors), timeline, media, account, poll, profile, relationship and search parsing (boosts, filters, malformed and oversized data), and the requests and failures of the API with a mock HTTP client (sign-in with and without the local redirect, pagination, photo uploads, uncertain posts, reply visibility), the dithering, and the handling of a failed random number generator. It needs a C++17 compiler and the downloaded Linux SDK (`~/.tactility/sdk/0.10.0-beta.1` by default; set `TACTILITY_SDK_PATH` and `TACTILITY_SDK_VERSION` to use another).
+`tests/run.sh` builds and runs host tests of PKCE, form encoding and server addresses, the HTML-to-text conversion, the checks of the browser's redirect (state, code and errors), timeline, media, account, poll, profile, relationship and search parsing (boosts, filters, malformed and oversized data), and the requests and failures of the API with a mock HTTP client (sign-in with and without the local redirect, pagination, photo uploads, uncertain posts, reply visibility), the dithering, and the handling of a failed random number generator. It needs a C++17 compiler and the downloaded Linux SDK (`~/.tactility/sdk/0.11.0-dev` by default; set `TACTILITY_SDK_PATH` and `TACTILITY_SDK_VERSION` to use another).

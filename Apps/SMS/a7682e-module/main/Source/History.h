@@ -419,8 +419,8 @@ public:
         return ok;
     }
 
-    /** Marks the received messages of a conversation as read. */
-    bool markRead(const char* number) {
+    /** Marks the received messages of a conversation up to and including lastId as read. */
+    bool markRead(const char* number, uint32_t lastId) {
         if (!recoverJournal()) return false;
         char fileName[FILE_NAME_MAX];
         fileNameFor(number, fileName, sizeof(fileName));
@@ -430,7 +430,7 @@ public:
         size_t indexes[MAX_SLOTS_READ];
         size_t unread = 0;
         const bool readable = forEachSlot(file, [&](size_t index, const Record& record, bool valid) {
-            if (valid && record.state == A7682E_MESSAGE_UNREAD && unread < MAX_SLOTS_READ) {
+            if (valid && record.state == A7682E_MESSAGE_UNREAD && record.id <= lastId && unread < MAX_SLOTS_READ) {
                 indexes[unread++] = index;
             }
         });
@@ -621,6 +621,7 @@ public:
             for (size_t i = used - 1; i > position; --i) out[i] = out[i - 1];
             A7682eConversation& conversation = out[position];
             std::snprintf(conversation.number, sizeof(conversation.number), "%s", entry.number);
+            conversation.identity = entry.identity;
             conversation.last_id = entry.lastId;
             conversation.count = entry.count;
             conversation.unread = entry.unread;

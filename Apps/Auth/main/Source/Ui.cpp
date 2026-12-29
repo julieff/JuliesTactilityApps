@@ -16,6 +16,7 @@
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/qr.h>
 #include <lvgl/widgets/toolbar.h>
+#include <lvgl_window_manager/window_manager.h>
 #include <monocypher.h>
 
 #include "Totp.h"
@@ -137,7 +138,7 @@ void onSaveTyped(lv_event_t* event) {
 }
 
 lv_obj_t* createToolbar(lv_obj_t* parent, const char* title, const char* icon, lv_event_cb_t callback, App* app) {
-    lv_obj_t* toolbar = lvgl_toolbar_create(parent, title);
+    lv_obj_t* toolbar = window_manager_toolbar_create(parent, app->instance, title);
     lv_obj_set_width(toolbar, LV_PCT(100));
     lvgl_toolbar_set_nav_action(toolbar, icon, callback, app);
     return toolbar;
