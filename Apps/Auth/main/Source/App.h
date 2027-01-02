@@ -6,6 +6,7 @@
 
 #include <app/instance.h>
 #include <lvgl/lvgl.h>
+#include <lvgl_window_manager/window_manager.h>
 
 #include "Vault.h"
 
@@ -48,6 +49,7 @@ struct App {
     AppInstanceId instance = 0;
     TaskEventGroup events = {};
     uint32_t wakeBit = 0;
+    WindowId window = 0;
     Vault vault;
     Inbox inbox;
     WebState web;
@@ -76,7 +78,8 @@ struct App {
     lv_obj_t* clockWarning = nullptr;
     lv_obj_t* preview = nullptr;
     lv_timer_t* refreshTimer = nullptr;
-    lv_timer_t* pageTimer = nullptr;
+    /** The page must be built again */
+    bool rebuild = false;
 };
 
 }

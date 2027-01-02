@@ -112,6 +112,8 @@ void submitPin(Task& task) {
         showPage(&app, Page::Pin);
         if (!app.busy) return;
     }
+    // Deriving the key takes a while
+    updateWindow(&app);
 
     VaultResult result = creating ? app.vault.create(pin, ARGON2_BLOCKS) : openVault(task, pin);
     crypto_wipe(pin, sizeof(pin));
@@ -258,12 +260,16 @@ void deleteConfirmed(Task& task) {
 }
 
 void publishWeb(App& app, const WebState& state) {
-    LvglLock lock;
-    char received[sizeof(app.web.received)];
-    memcpy(received, app.web.received, sizeof(received));
-    app.web = state;
-    memcpy(app.web.received, received, sizeof(received));
-    if (app.page == Page::Web) showPage(&app, Page::Web);
+    {
+        LvglLock lock;
+        char received[sizeof(app.web.received)];
+        memcpy(received, app.web.received, sizeof(received));
+        app.web = state;
+        memcpy(app.web.received, received, sizeof(received));
+        if (app.page == Page::Web) showPage(&app, Page::Web);
+    }
+    // Starting the hotspot takes a while
+    updateWindow(&app);
 }
 
 /** Runs the web server and the camera only while their page is on screen. */
@@ -332,17 +338,12 @@ void run(App& app, AppEventSubscription& subscription) {
     findVault(*task);
     app.hasCamera = QrScan::hasCamera();
 
-    WindowId window = 0;
     // Without a window the app has no way to close, so it ends
-    bool shouldClose = window_manager_open(app.instance, &app.events, &window, nullptr) != ERROR_NONE;
+    bool shouldClose = window_manager_open(app.instance, &app.events, &app.window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         const bool scanning = task->scan.isRunning();
         task_event_group_wait_any(&app.events, nullptr, scanning ? pdMS_TO_TICKS(20) : portMAX_DELAY);
-        WindowContent content {};
-        if (window_manager_begin(window, &content)) {
-            if (content.is_new) createWidgets(content.root, &app);
-            window_manager_end(window);
-        }
+        updateWindow(&app);
         AppEvent event {};
         while (app_event_poll(&subscription, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_CLOSE) shouldClose = true;
@@ -357,7 +358,7 @@ void run(App& app, AppEventSubscription& subscription) {
     // The sender of an account that is still queued was already told that it arrived
     task->web.stop();
     takeAccounts(*task);
-    window_manager_close(window);
+    window_manager_close(app.window);
     task->scan.stop(app);
     task->~Task();
     release(memory);

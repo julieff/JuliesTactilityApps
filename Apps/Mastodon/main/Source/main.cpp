@@ -52,18 +52,16 @@ int main(int argc, char* argv[]) {
     AppEventSubscription subscription {};
     check(app_event_subscribe(&subscription, &eventGroup) == ERROR_NONE);
 
-    WindowId window = 0;
     // Without a window the app has no way to close, so it ends
-    bool shouldClose = window_manager_open(app->appInstanceId, &eventGroup, &window, nullptr) != ERROR_NONE;
+    bool shouldClose = window_manager_open(app->appInstanceId, &eventGroup, &app->window, nullptr) != ERROR_NONE;
     mastodon::startApp(app.get());
 
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
-        WindowContent content {};
-        if (window_manager_begin(window, &content)) {
-            if (content.is_new) mastodon::createWidgets(content.root, app.get());
-            window_manager_end(window);
+        {
+            // Builds the widgets of a window that is shown again
+            mastodon::WindowScope scope(app.get());
         }
         if ((flags & resultBit) != 0) mastodon::handleResult(app.get());
         if ((flags & app->callbackBit) != 0) mastodon::handleCallback(app.get());
@@ -85,7 +83,7 @@ int main(int argc, char* argv[]) {
     app->callback.stop();
     mastodon::storePosition(app.get());
     // Waits for dialog results, which still push actions
-    window_manager_close(window);
+    window_manager_close(app->window);
     mastodon::freePictures(app.get());
     check(app_event_unsubscribe(&subscription) == ERROR_NONE);
     task_event_group_release_bit(&eventGroup, app->actionBit);

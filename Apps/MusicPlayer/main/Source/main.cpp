@@ -57,6 +57,7 @@ int main(int argc, char* argv[]) {
     }
     TaskEventGroup eventGroup {};
     task_event_group_construct(&eventGroup);
+    check(task_event_group_claim_bit(&eventGroup, &context.wakeBit) == ERROR_NONE);
     context.appEventGroup = &eventGroup;
     AppEventSubscription subscription {};
     check(app_event_subscribe(&subscription, &eventGroup) == ERROR_NONE);
@@ -65,11 +66,7 @@ int main(int argc, char* argv[]) {
     bool shouldClose = window_manager_open(context.appInstanceId, &eventGroup, &context.window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         task_event_group_wait_any(&eventGroup, nullptr, portMAX_DELAY);
-        WindowContent content {};
-        if (window_manager_begin(context.window, &content)) {
-            if (content.is_new) musicPlayerOpenWidgets(content.root, &context);
-            window_manager_end(context.window);
-        }
+        musicPlayerUpdateWindow(&context);
         AppEvent event {};
         while (app_event_poll(&subscription, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_RESULT) {
@@ -88,16 +85,13 @@ int main(int argc, char* argv[]) {
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
     window_manager_close(context.window);
-    // A folder scan can have started its timer while the window had no widgets
-    lvgl_lock();
-    musicPlayerDestroyWidgets(&context);
-    lvgl_unlock();
     context.shutdown.store(true);
     musicPlayerRequestStop(&context);
     while (context.task.load() != nullptr || context.scanTaskRunning.load()) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     check(app_event_unsubscribe(&subscription) == ERROR_NONE);
+    task_event_group_release_bit(&eventGroup, context.wakeBit);
     task_event_group_destruct(&eventGroup);
     return 0;
 }

@@ -6,6 +6,7 @@
 #include "MediaLoader.h"
 #include "Worker.h"
 
+#include <lvgl_window_manager/window_manager.h>
 #include <app/instance.h>
 #include <lvgl.h>
 #include <tactility/Memory.hpp>
@@ -86,6 +87,7 @@ enum class VerifyPurpose { None, SignIn, Startup };
  */
 struct App {
     AppInstanceId appInstanceId = 0;
+    WindowId window = 0;
     TaskEventGroup* eventGroup = nullptr;
     uint32_t actionBit = 0;
     tt::std::vector<Action> actions;
@@ -112,7 +114,7 @@ struct App {
     std::string notice;
     bool noticeError = false;
     bool dialogOpen = false;
-    /** The view changed while a dialog was shown, which would have taken the new widgets into its focus group */
+    /** The view must be built again by the app task, e.g. because it changed while a dialog was shown */
     bool renderPending = false;
 
     // Account. A token is only present when signed in; browsing without one only has an origin.
@@ -247,14 +249,28 @@ struct AppDeleter {
 void pushAction(App* app, ActionType type, int32_t value = 0, std::string id = {});
 /** The list of posts that a StatusList names */
 tt::std::vector<Status>& statusList(App* app, StatusList list);
-/** Builds the current view. Requires the LVGL lock. */
+/**
+ * Holds the LVGL lock for a scope, on the app task. When the window is shown, its widgets can be created in it:
+ * they join the focus group of the window.
+ */
+class WindowScope {
+public:
+    explicit WindowScope(App* app);
+    ~WindowScope();
+    WindowScope(const WindowScope&) = delete;
+    WindowScope& operator=(const WindowScope&) = delete;
+
+private:
+    WindowId window;
+    bool shown;
+};
+
+/** Builds the current view. Requires a WindowScope. */
 void render(App* app);
 /** Updates the notice without building the view again. Requires the LVGL lock. */
 void updateNotice(App* app);
 /** Copies the text fields of the view into the state. Requires the LVGL lock. */
 void readInputs(App* app);
-/** Builds the current view in a new window. Requires the LVGL lock. */
-void createWidgets(lv_obj_t* parent, App* app);
 /** Puts the loaded pictures into their slots. Requires the LVGL lock. */
 void fillPictureSlots(App* app);
 /** Frees every picture. Only when no widgets are left. */

@@ -398,6 +398,8 @@ void runFolderScan(MusicPlayerContext* context, const std::string& path, uint32_
             context->statusText = std::move(scanStatus);
         }
         context->folderScanCompleted.store(true);
+        // The first scan runs before the app has an event group
+        if (context->appEventGroup != nullptr) task_event_group_signal(context->appEventGroup, context->wakeBit);
     }
     if (openError != 0) {
         LOG_W(MUSIC_PLAYER_TAG, "Cannot open music folder %s: errno %d", path.c_str(), openError);

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <optional>
 
 namespace mastodon {
 namespace {
@@ -369,7 +370,7 @@ void onSignOutResult(int32_t button, void* userData) {
     if (button == 1) {
         pushAction(app, ActionType::SignOut);
     } else if (app->renderPending) {
-        render(app);
+        task_event_group_signal(app->eventGroup, app->actionBit);
     }
     lvgl_unlock();
 }
@@ -387,7 +388,8 @@ void onPhotoPicked(const char* const* paths, uint32_t count, void* userData) {
         photo.path = paths[0];
         app->draftPhotos.push_back(std::move(photo));
     }
-    if (add || app->renderPending) render(app);
+    if (add) app->renderPending = true;
+    if (app->renderPending) task_event_group_signal(app->eventGroup, app->actionBit);
     lvgl_unlock();
 }
 
@@ -411,7 +413,7 @@ void onBlockResult(int32_t button, void* userData) {
     if (button == 1) {
         pushAction(app, ActionType::Block);
     } else if (app->renderPending) {
-        render(app);
+        task_event_group_signal(app->eventGroup, app->actionBit);
     }
     lvgl_unlock();
 }
@@ -1036,10 +1038,9 @@ void startApp(App* app) {
         case LoadResult::Missing:
             break;
     }
-    lvgl_lock();
+    WindowScope scope(app);
     pump(app);
     render(app);
-    lvgl_unlock();
 }
 
 void updateMedia(App* app) {
@@ -1123,10 +1124,12 @@ void storePosition(App* app) {
 }
 
 void handleActions(App* app) {
-    lvgl_lock();
     tt::std::vector<Action> actions;
-    actions.swap(app->actions);
-    lvgl_unlock();
+    {
+        WindowScope scope(app);
+        actions.swap(app->actions);
+        if (app->renderPending) render(app);
+    }
 
     for (const auto& action : actions) {
         lvgl_lock();
@@ -1151,7 +1154,7 @@ void handleActions(App* app) {
             }
         }
 
-        lvgl_lock();
+        WindowScope scope(app);
         if (effects.cancel) app->busy = false;
         if (effects.startSignIn) queueRegister(app, redirectUri, state);
         pump(app);
@@ -1160,7 +1163,6 @@ void handleActions(App* app) {
         } else {
             updateNotice(app);
         }
-        lvgl_unlock();
     }
     storePosition(app);
 }
@@ -1189,7 +1191,7 @@ void handleResult(App* app) {
     const bool noRandom = registered && !secureRandom(random, sizeof(random));
     if (registerFailed || exchangeFailed || noRandom) app->callback.stop();
 
-    lvgl_lock();
+    std::optional<WindowScope> scope(std::in_place, app);
     readInputs(app);
     app->busy = false;
     bool changed = false;
@@ -1444,7 +1446,7 @@ void handleResult(App* app) {
     } else {
         updateNotice(app);
     }
-    lvgl_unlock();
+    scope.reset();
     storePosition(app);
 }
 
@@ -1454,7 +1456,7 @@ void handleCallback(App* app) {
     // One redirect per sign-in: nothing more is listened for. Waits for the answer to the browser, without the lock.
     app->callback.stop();
 
-    lvgl_lock();
+    WindowScope scope(app);
     bool changed = false;
     if (app->view == View::Authorize && !app->redirectUri.empty() && !app->verifier.empty()) {
         if (!callback.error.empty()) {
@@ -1479,7 +1481,6 @@ void handleCallback(App* app) {
     } else {
         updateNotice(app);
     }
-    lvgl_unlock();
 }
 
 }

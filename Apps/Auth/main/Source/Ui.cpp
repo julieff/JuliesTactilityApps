@@ -56,7 +56,6 @@ void open(App* app, Page page) {
     app->status[0] = '\0';
     app->confirmDelete = false;
     showPage(app, page);
-    task_event_group_signal(&app->events, app->wakeBit);
 }
 
 void onClose(lv_event_t* event) {
@@ -389,6 +388,7 @@ void clearWidgets(App* app) {
 }
 
 void build(App* app) {
+    app->rebuild = false;
     clearWidgets(app);
     lv_obj_t* parent = app->root;
     lv_obj_clean(parent);
@@ -406,20 +406,9 @@ void build(App* app) {
     }
 }
 
-/** Rebuilding is deferred, because it deletes the widget whose callback asked for it. */
-void onPageTimer(lv_timer_t* timer) {
-    auto* app = static_cast<App*>(lv_timer_get_user_data(timer));
-    app->pageTimer = nullptr;
-    if (app->root != nullptr) build(app);
-}
-
 void onRootDeleted(lv_event_t* event) {
     auto* app = static_cast<App*>(lv_event_get_user_data(event));
     clearWidgets(app);
-    if (app->pageTimer != nullptr) {
-        lv_timer_delete(app->pageTimer);
-        app->pageTimer = nullptr;
-    }
     app->root = nullptr;
     app->visible = false;
 }
@@ -429,16 +418,20 @@ void onRootDeleted(lv_event_t* event) {
 void showPage(App* app, Page page) {
     app->page = page;
     ignoreHeldKey();
-    if (app->root == nullptr || app->pageTimer != nullptr) return;
-    app->pageTimer = lv_timer_create(onPageTimer, 0, app);
-    lv_timer_set_repeat_count(app->pageTimer, 1);
+    app->rebuild = true;
+    task_event_group_signal(&app->events, app->wakeBit);
 }
 
-void createWidgets(lv_obj_t* parent, App* app) {
-    app->root = parent;
-    app->visible = true;
-    lv_obj_add_event_cb(parent, onRootDeleted, LV_EVENT_DELETE, app);
-    build(app);
+void updateWindow(App* app) {
+    WindowContent content {};
+    if (!window_manager_begin(app->window, &content)) return;
+    if (content.is_new) {
+        app->root = content.root;
+        app->visible = true;
+        lv_obj_add_event_cb(content.root, onRootDeleted, LV_EVENT_DELETE, app);
+    }
+    if (content.is_new || app->rebuild) build(app);
+    window_manager_end(app->window);
 }
 
 }

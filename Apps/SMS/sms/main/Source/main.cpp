@@ -105,16 +105,14 @@ struct AppContext {
     uint32_t deleteChoicesRevision = UINT32_MAX;
     lv_obj_t* settingsStatus = nullptr;
     lv_obj_t* diagnostics = nullptr;
-    lv_timer_t* refreshTimer = nullptr;
-    lv_timer_t* pageTimer = nullptr;
+    // The page must be built again
+    bool rebuild = false;
     uint32_t shownRevision = 0;
     uint32_t shownGeneration = 0;
     bool threadFirstRender = true;
     A7682eConversation shownConversations[A7682E_HISTORY_CONVERSATIONS] {};
     size_t shownCount = 0;
 };
-
-void buildPage(AppContext* context);
 
 char* replyDraft(AppContext* context) {
     for (auto& draft : context->replyDrafts) {
@@ -196,23 +194,14 @@ void clearWidgetPointers(AppContext* context) {
     context->diagnostics = nullptr;
 }
 
-void onPageTimer(lv_timer_t* timer) {
-    auto* context = static_cast<AppContext*>(lv_timer_get_user_data(timer));
-    context->pageTimer = nullptr;
-    buildPage(context);
+void wakeAppTask(AppContext* context) {
+    task_event_group_signal(&context->events, context->wakeBit);
 }
 
 void showPage(AppContext* context, Page page) {
     context->page.store(page);
-    if (context->root != nullptr && context->pageTimer == nullptr) {
-        context->pageTimer = lv_timer_create(onPageTimer, 0, context);
-        check(context->pageTimer != nullptr);
-        lv_timer_set_repeat_count(context->pageTimer, 1);
-    }
-}
-
-void wakeAppTask(AppContext* context) {
-    task_event_group_signal(&context->events, context->wakeBit);
+    context->rebuild = true;
+    wakeAppTask(context);
 }
 
 void openThread(AppContext* context, const char* number) {
@@ -227,7 +216,6 @@ void openThread(AppContext* context, const char* number) {
     }
     context->sendResult[0] = '\0';
     showPage(context, Page::Thread);
-    wakeAppTask(context);
 }
 
 void onNewSms(lv_event_t* event) {
@@ -536,8 +524,7 @@ void refreshThread(AppContext* context) {
     context->threadFirstRender = false;
 }
 
-void refreshUi(lv_timer_t* timer) {
-    auto* context = static_cast<AppContext*>(lv_timer_get_user_data(timer));
+void refreshUi(AppContext* context) {
     switch (context->page.load()) {
         case Page::Conversations:
             refreshSignal(context);
@@ -1048,10 +1035,7 @@ void createComposePage(lv_obj_t* parent, AppContext* context) {
 
 void buildPage(AppContext* context) {
     lv_obj_t* parent = context->root;
-    if (context->refreshTimer != nullptr) {
-        lv_timer_delete(context->refreshTimer);
-        context->refreshTimer = nullptr;
-    }
+    context->rebuild = false;
     clearWidgetPointers(context);
     lv_obj_clean(parent);
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
@@ -1073,21 +1057,11 @@ void buildPage(AppContext* context) {
             break;
     }
 
-    context->refreshTimer = lv_timer_create(refreshUi, UI_REFRESH_MS, context);
-    check(context->refreshTimer != nullptr);
-    refreshUi(context->refreshTimer);
+    refreshUi(context);
 }
 
 void onRootDeleted(lv_event_t* event) {
     auto* context = static_cast<AppContext*>(lv_event_get_user_data(event));
-    if (context->refreshTimer != nullptr) {
-        lv_timer_delete(context->refreshTimer);
-        context->refreshTimer = nullptr;
-    }
-    if (context->pageTimer != nullptr) {
-        lv_timer_delete(context->pageTimer);
-        context->pageTimer = nullptr;
-    }
     context->root = nullptr;
     clearWidgetPointers(context);
 }
@@ -1219,6 +1193,8 @@ extern "C" int main(int argc, char* argv[]) {
         WindowContent content {};
         if (window_manager_begin(window, &content)) {
             if (content.is_new) createWidgets(content.root, &context);
+            else if (context.rebuild) buildPage(&context);
+            else refreshUi(&context);
             window_manager_end(window);
         }
         AppEvent event {};

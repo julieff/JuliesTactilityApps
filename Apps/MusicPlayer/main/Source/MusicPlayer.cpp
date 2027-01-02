@@ -246,17 +246,6 @@ void updateTrackInfo(MusicPlayerContext* context) {
     }
 }
 
-void onFolderTimer(lv_timer_t* timer) {
-    auto* context = static_cast<MusicPlayerContext*>(lv_timer_get_user_data(timer));
-    if (!context->folderScanCompleted.exchange(false)) {
-        return;
-    }
-    lv_timer_delete(timer);
-    context->folderTimer = nullptr;
-    renderTrackList(context);
-    updateTrackInfo(context);
-}
-
 void scheduleFolderScan(MusicPlayerContext* context, const std::string& path) {
     {
         std::lock_guard lock(context->folderScanMutex);
@@ -265,9 +254,6 @@ void scheduleFolderScan(MusicPlayerContext* context, const std::string& path) {
         context->folderScanCompleted.store(false);
         setStatus(context, tr("Scanning..."));
         context->folderScanRequested.store(true);
-    }
-    if (context->folderTimer == nullptr) {
-        context->folderTimer = lv_timer_create(onFolderTimer, 100, context);
     }
 }
 
@@ -516,20 +502,10 @@ void setButtonText(lv_obj_t* button, const char* text) {
     lv_obj_center(label);
 }
 
-void buildView(MusicPlayerContext* context);
-
-void onViewTimer(lv_timer_t* timer) {
-    auto* context = static_cast<MusicPlayerContext*>(lv_timer_get_user_data(timer));
-    context->viewTimer = nullptr;
-    buildView(context);
-}
-
 void showView(MusicPlayerContext* context, MusicPlayerView view) {
     context->view = view;
-    if (context->viewTimer == nullptr) {
-        context->viewTimer = lv_timer_create(onViewTimer, 0, context);
-        lv_timer_set_repeat_count(context->viewTimer, 1);
-    }
+    context->rebuild = true;
+    task_event_group_signal(context->appEventGroup, context->wakeBit);
 }
 
 void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coord_t padding) {
@@ -793,14 +769,6 @@ void onRefreshTimer(lv_timer_t* timer) {
         return;
     }
 
-    if (context->folderScanCompleted.exchange(false)) {
-        if (context->folderTimer != nullptr) {
-            lv_timer_delete(context->folderTimer);
-            context->folderTimer = nullptr;
-        }
-        renderTrackList(context);
-    }
-
     const MusicPlaybackState state = context->playbackState.load();
     updateTrackInfo(context);
 
@@ -879,6 +847,7 @@ void clearWidgetPointers(MusicPlayerContext* context) {
 }
 
 void buildView(MusicPlayerContext* context) {
+    context->rebuild = false;
     if (context->refreshTimer != nullptr) {
         lv_timer_delete(context->refreshTimer);
         context->refreshTimer = nullptr;
@@ -891,31 +860,31 @@ void buildView(MusicPlayerContext* context) {
 }
 
 void onRootDeleted(lv_event_t* event) {
-    musicPlayerDestroyWidgets(static_cast<MusicPlayerContext*>(lv_event_get_user_data(event)));
-}
-
-} // namespace
-
-void musicPlayerOpenWidgets(lv_obj_t* root, MusicPlayerContext* context) {
-    context->root = root;
-    lv_obj_add_event_cb(root, onRootDeleted, LV_EVENT_DELETE, context);
-    buildView(context);
-}
-
-void musicPlayerDestroyWidgets(MusicPlayerContext* context) {
+    auto* context = static_cast<MusicPlayerContext*>(lv_event_get_user_data(event));
     if (context->refreshTimer != nullptr) {
         lv_timer_delete(context->refreshTimer);
         context->refreshTimer = nullptr;
     }
-    if (context->viewTimer != nullptr) {
-        lv_timer_delete(context->viewTimer);
-        context->viewTimer = nullptr;
-    }
-    if (context->folderTimer != nullptr) {
-        lv_timer_delete(context->folderTimer);
-        context->folderTimer = nullptr;
-    }
     clearWidgetPointers(context);
+}
+
+} // namespace
+
+void musicPlayerUpdateWindow(MusicPlayerContext* context) {
+    WindowContent content {};
+    if (!window_manager_begin(context->window, &content)) return;
+    if (content.is_new) {
+        context->root = content.root;
+        lv_obj_add_event_cb(content.root, onRootDeleted, LV_EVENT_DELETE, context);
+    }
+    const bool scanned = context->folderScanCompleted.exchange(false);
+    if (content.is_new || context->rebuild) {
+        buildView(context);
+    } else if (scanned) {
+        renderTrackList(context);
+        updateTrackInfo(context);
+    }
+    window_manager_end(context->window);
 }
 
 void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, AppInstanceId instanceId, int32_t result) {

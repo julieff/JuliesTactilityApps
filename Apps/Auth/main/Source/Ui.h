@@ -5,10 +5,10 @@
 
 namespace auth {
 
-/** Builds the current page in a new window. Call it with the LVGL lock held. */
-void createWidgets(lv_obj_t* parent, App* app);
+/** Builds the page when it's new or changed. Call it on the app task, without the LVGL lock. */
+void updateWindow(App* app);
 
-/** Rebuilds the window with the given page. Call it with the LVGL lock held. */
+/** Changes the page, which the app task then builds. Call it with the LVGL lock held. */
 void showPage(App* app, Page page);
 
 }

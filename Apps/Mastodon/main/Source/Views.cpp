@@ -1030,7 +1030,7 @@ void render(App* app) {
     task_event_group_signal(app->eventGroup, app->mediaBit);
 }
 
-void createWidgets(lv_obj_t* parent, App* app) {
+static void createWidgets(lv_obj_t* parent, App* app) {
     lv_obj_add_event_cb(parent, onRootDeleted, LV_EVENT_DELETE, app);
     lv_obj_set_scrollable(parent, false);
     // Dialogs are added to the parent, so views are built in a container that can be emptied
@@ -1041,6 +1041,18 @@ void createWidgets(lv_obj_t* parent, App* app) {
     lv_obj_set_scrollable(app->container, false);
     app->dialogOpen = false;
     render(app);
+}
+
+WindowScope::WindowScope(App* app) : window(app->window) {
+    WindowContent content {};
+    shown = window_manager_begin(window, &content);
+    if (!shown) lvgl_lock();
+    else if (content.is_new) createWidgets(content.root, app);
+}
+
+WindowScope::~WindowScope() {
+    if (shown) window_manager_end(window);
+    else lvgl_unlock();
 }
 
 }
