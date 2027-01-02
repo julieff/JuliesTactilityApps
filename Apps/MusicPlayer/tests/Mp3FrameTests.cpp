@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "../main/Source/Mp3Frame.h"
 
 #include <cassert>

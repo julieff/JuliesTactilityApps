@@ -1,0 +1,150 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Audio output"
+msgstr "오디오 출력"
+
+msgid "Audio output is unavailable"
+msgstr "오디오 출력을 사용할 수 없음"
+
+msgid "Audio output timed out"
+msgstr "오디오 출력 시간 초과"
+
+msgid "Audio output write failed"
+msgstr "오디오 출력 쓰기 실패"
+
+msgid "Cannot load playback settings"
+msgstr "재생 설정을 불러올 수 없음"
+
+msgid "Cannot open audio output"
+msgstr "오디오 출력을 열 수 없음"
+
+msgid "Cannot open folder (check SD card)"
+msgstr "폴더를 열 수 없음 (SD 카드 확인)"
+
+msgid "Cannot open track"
+msgstr "곡을 열 수 없음"
+
+msgid "Cannot read MP3 position"
+msgstr "MP3 위치를 읽을 수 없음"
+
+msgid "Cannot read track information"
+msgstr "곡 정보를 읽을 수 없음"
+
+msgid "Cannot save playback settings"
+msgstr "재생 설정을 저장할 수 없음"
+
+msgid "Cannot seek track"
+msgstr "곡에서 위치를 옮길 수 없음"
+
+msgid "Choose a folder under /sdcard"
+msgstr "/sdcard 안의 폴더를 선택하세요"
+
+msgid "Could not open folder picker"
+msgstr "폴더 선택기를 열 수 없음"
+
+msgid "Could not read MP3 format"
+msgstr "MP3 형식을 읽을 수 없음"
+
+msgid "Could not start folder scan task"
+msgstr "폴더 검색을 시작할 수 없음"
+
+msgid "Could not start playback task"
+msgstr "재생을 시작할 수 없음"
+
+msgid "Finished"
+msgstr "재생 완료"
+
+msgid "Folder picker cleanup failed"
+msgstr "폴더 선택기를 정상적으로 닫지 못함"
+
+msgid "Folder selection failed"
+msgstr "폴더 선택 실패"
+
+msgid "Free-format MP3 unsupported"
+msgstr "자유 형식 MP3는 지원되지 않음"
+
+msgid "MP3 decode failed"
+msgstr "MP3 디코딩 실패"
+
+msgid "MP3 decode stalled"
+msgstr "MP3 디코딩이 멈춤"
+
+msgid "MP3 decoder unavailable"
+msgstr "MP3 디코더를 사용할 수 없음"
+
+msgid "MP3 format changed during playback"
+msgstr "재생 중에 MP3 형식이 바뀜"
+
+msgid "MP3 frame read failed"
+msgstr "MP3 프레임 읽기 실패"
+
+msgid "Music Player"
+msgstr "음악"
+
+msgid "Music Player Settings"
+msgstr "음악 설정"
+
+msgid "No folders or supported audio files"
+msgstr "폴더나 지원되는 오디오 파일이 없음"
+
+msgid "No output device"
+msgstr "출력 장치 없음"
+
+msgid "No supported audio files found"
+msgstr "지원되는 오디오 파일을 찾을 수 없음"
+
+msgid "No track selected"
+msgstr "선택한 곡 없음"
+
+msgid "Nothing playing"
+msgstr "재생 중인 곡 없음"
+
+msgid "Now Playing"
+msgstr "지금 재생 중"
+
+msgid "Opening track"
+msgstr "곡을 여는 중"
+
+msgid "Out of memory"
+msgstr "메모리 부족"
+
+msgid "Paused"
+msgstr "일시정지됨"
+
+msgid "Playing"
+msgstr "재생 중"
+
+msgid "Ready"
+msgstr "준비됨"
+
+msgid "Resume playback"
+msgstr "이어서 재생"
+
+msgid "Saved position invalid; starting over"
+msgstr "저장된 위치가 잘못되어 처음부터 재생"
+
+msgid "Scanning..."
+msgstr "검색 중..."
+
+msgid "Select an audio output"
+msgstr "오디오 출력을 선택하세요"
+
+msgid "Stop playback"
+msgstr "재생 중지"
+
+msgid "Stopped"
+msgstr "중지됨"
+
+msgid "Track is no longer available"
+msgstr "곡을 더 이상 사용할 수 없음"
+
+msgid "Unknown artist"
+msgstr "알 수 없는 아티스트"
+
+msgid "Volume"
+msgstr "음량"
+
+msgid "Volume control unavailable"
+msgstr "음량 조절을 사용할 수 없음"

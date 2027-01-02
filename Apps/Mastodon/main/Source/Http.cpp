@@ -1,7 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "Http.h"
 #include "Status.h"
 #include "Text.h"
 
+#include <AppLocalisation.h>
 #include <tactility/error.h>
 #include <tactility/freertos/task.h>
 
@@ -18,13 +20,13 @@ constexpr uint32_t UPLOAD_TIMEOUT_MS = 60000;
 
 const char* failureMessage(HttpClientFailure failure) {
     switch (failure) {
-        case HTTP_CLIENT_FAILURE_CERTIFICATE: return "Server certificate not trusted";
-        case HTTP_CLIENT_FAILURE_TIMEOUT: return "Server timed out";
-        case HTTP_CLIENT_FAILURE_CANCELLED: return "Request cancelled";
-        case HTTP_CLIENT_FAILURE_MEMORY: return "Out of memory";
-        case HTTP_CLIENT_FAILURE_URL: return "Invalid server address";
-        case HTTP_CLIENT_FAILURE_CONNECT: return "Can't connect: check Wi-Fi and the server";
-        default: return "Network or response error";
+        case HTTP_CLIENT_FAILURE_CERTIFICATE: return tr("Server certificate not trusted");
+        case HTTP_CLIENT_FAILURE_TIMEOUT: return tr("Server timed out");
+        case HTTP_CLIENT_FAILURE_CANCELLED: return tr("Request cancelled");
+        case HTTP_CLIENT_FAILURE_MEMORY: return tr("Out of memory");
+        case HTTP_CLIENT_FAILURE_URL: return tr("Invalid server address");
+        case HTTP_CLIENT_FAILURE_CONNECT: return tr("Can't connect: check Wi-Fi and the server");
+        default: return tr("Network or response error");
     }
 }
 
@@ -57,12 +59,12 @@ HttpResult Http::request(const std::string& origin, const std::string& path, con
                          const std::string& contentType) {
     HttpResult result;
     if (client == nullptr) {
-        result.error = "Out of memory";
+        result.error = tr("Out of memory");
         return result;
     }
     if (path.empty() || path[0] != '/' || path.find('\r') != std::string::npos ||
         path.find('\n') != std::string::npos) {
-        result.error = "Invalid request";
+        result.error = tr("Invalid request");
         return result;
     }
     http_client_remove_header(client, "Authorization");
@@ -75,7 +77,7 @@ HttpResult Http::request(const std::string& origin, const std::string& path, con
         (!token.empty() && http_client_set_header(client, "Authorization", ("Bearer " + token).c_str()) != ERROR_NONE) ||
         (!idempotencyKey.empty() &&
          http_client_set_header(client, "Idempotency-Key", idempotencyKey.c_str()) != ERROR_NONE)) {
-        result.error = "Invalid request headers";
+        result.error = tr("Invalid request headers");
         return result;
     }
     http_client_set_timeout(client, contentType.empty() ? TIMEOUT_MS : UPLOAD_TIMEOUT_MS);
@@ -96,7 +98,7 @@ HttpResult Http::request(const std::string& origin, const std::string& path, con
     const char* encoding = http_client_get_header(client, "Content-Encoding");
     const bool compressed = encoding != nullptr && encoding[0] != '\0' && std::strcmp(encoding, "identity") != 0;
     if (success && compressed) {
-        result.error = "Compressed response is unsupported";
+        result.error = tr("Compressed response is unsupported");
         result.uncertain = post;
         http_client_close(client);
         return result;
@@ -118,7 +120,7 @@ HttpResult Http::request(const std::string& origin, const std::string& path, con
         // A server error may come after the post was stored, a client error (4xx) means it was refused
         result.uncertain = post && result.status >= 500;
     } else if (tooLarge) {
-        result.error = "Server response too large";
+        result.error = tr("Server response too large");
         result.uncertain = post;
     } else if (count < 0) {
         result.error = failureMessage(http_client_get_failure(client));

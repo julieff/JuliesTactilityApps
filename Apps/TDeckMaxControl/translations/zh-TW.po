@@ -1,0 +1,66 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Antenna"
+msgstr "天線"
+
+msgid "Antenna switching is not supported."
+msgstr "不支援切換天線。"
+
+msgid "Backlight"
+msgstr "背光"
+
+msgid "Could not switch antennas."
+msgstr "無法切換天線。"
+
+msgid "Display"
+msgstr "螢幕"
+
+msgid "Display backlight"
+msgstr "螢幕背光"
+
+msgid "External"
+msgstr "外接"
+
+msgid "Internal"
+msgstr "內建"
+
+msgid "Keyboard"
+msgstr "鍵盤"
+
+msgid "Keyboard backlight"
+msgstr "鍵盤背光"
+
+msgid "LoRa antenna"
+msgstr "LoRa 天線"
+
+msgid "No backlight device found"
+msgstr "找不到背光裝置"
+
+msgid "No configurable antenna switch found."
+msgstr "找不到可設定的天線開關。"
+
+msgid "Off\n10 seconds\n30 seconds\n1 minute\n2 minutes\n5 minutes\n10 minutes"
+msgstr "關閉\n10 秒\n30 秒\n1 分鐘\n2 分鐘\n5 分鐘\n10 分鐘"
+
+msgid "Runs in the background. Touch or press a key to turn the backlight back on."
+msgstr "在背景執行。觸碰螢幕或按任意鍵可重新開啟背光。"
+
+msgid "Selected: %s antenna"
+msgstr "已選擇：%s天線"
+
+msgid "T-Deck Max Control"
+msgstr "T-Deck Max 控制"
+
+msgid "The radio must be off to change antennas."
+msgstr "必須關閉無線電才能更換天線。"
+
+msgid "Turn off after inactivity"
+msgstr "閒置後關閉"
+
+msgid "Turn the radio off before switching antennas."
+msgstr "切換天線前請先關閉無線電。"
+
+msgid "Unknown"
+msgstr "未知"

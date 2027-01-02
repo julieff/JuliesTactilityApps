@@ -6,6 +6,7 @@
 
 #include <app/instance.h>
 #include <lvgl/lvgl.h>
+#include <lvgl_window_manager/window_manager.h>
 
 #include "Vault.h"
 
@@ -34,7 +35,7 @@ struct Inbox {
 /** What the Web page shows. */
 struct WebState {
     char url[96] = {};
-    char network[128] = {};
+    char network[256] = {};
     char joinCode[96] = {};
     char received[256] = {};
     bool canStartHotspot = false;
@@ -48,6 +49,7 @@ struct App {
     AppInstanceId instance = 0;
     TaskEventGroup events = {};
     uint32_t wakeBit = 0;
+    WindowId window = 0;
     Vault vault;
     Inbox inbox;
     WebState web;
@@ -63,7 +65,7 @@ struct App {
     size_t selected = 0;
     /** The account whose deletion was confirmed */
     size_t deleting = 0;
-    char status[128] = {};
+    char status[256] = {};
     char pin[PIN_MAX + 1] = {};
     char pinRepeat[PIN_MAX + 1] = {};
     char name[NAME_SIZE] = {};
@@ -76,7 +78,8 @@ struct App {
     lv_obj_t* clockWarning = nullptr;
     lv_obj_t* preview = nullptr;
     lv_timer_t* refreshTimer = nullptr;
-    lv_timer_t* pageTimer = nullptr;
+    /** The page must be built again */
+    bool rebuild = false;
 };
 
 }

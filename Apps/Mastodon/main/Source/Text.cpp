@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "Text.h"
 
+#include <AppLocalisation.h>
+#include <cstdarg>
+#include <cstdio>
 #include <cctype>
 #include <cstdint>
 
@@ -186,16 +190,29 @@ RedirectOutcome parseRedirect(const std::string& query, const std::string& expec
     return RedirectOutcome::Incomplete;
 }
 
+std::string format(const char* text, ...) {
+    va_list arguments;
+    va_start(arguments, text);
+    va_list again;
+    va_copy(again, arguments);
+    const int length = vsnprintf(nullptr, 0, text, arguments);
+    va_end(arguments);
+    std::string out(length > 0 ? static_cast<size_t>(length) : 0, '\0');
+    if (!out.empty()) vsnprintf(out.data(), out.size() + 1, text, again);
+    va_end(again);
+    return out;
+}
+
 std::string httpStatusMessage(int status, const std::string& serverMessage) {
     std::string message;
-    if (status == 401) message = "Not authorized: sign in again";
-    else if (status == 403) message = "Not allowed by the server";
-    else if (status == 404) message = "Not found on this server";
-    else if (status == 410) message = "No longer available";
-    else if (status == 422) message = "The server rejected the request";
-    else if (status == 429) message = "Rate limited: try again later";
-    else if (status >= 500) message = "Server error";
-    else message = "Unexpected server response";
+    if (status == 401) message = tr("Not authorized: sign in again");
+    else if (status == 403) message = tr("Not allowed by the server");
+    else if (status == 404) message = tr("Not found on this server");
+    else if (status == 410) message = tr("No longer available");
+    else if (status == 422) message = tr("The server rejected the request");
+    else if (status == 429) message = tr("Rate limited: try again later");
+    else if (status >= 500) message = tr("Server error");
+    else message = tr("Unexpected server response");
     message += " (HTTP " + std::to_string(status) + ")";
     if (!serverMessage.empty()) {
         // Shown in a label: keep it short and on one line

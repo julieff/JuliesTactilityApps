@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "Callback.h"
 #include "Text.h"
 
+#include <AppLocalisation.h>
 #include <tactility/device.h>
 #include <tactility/drivers/wifi.h>
 
@@ -113,7 +115,7 @@ error_t CallbackServer::handle(HttpServerRequest* request, void* context) {
     auto* self = static_cast<CallbackServer*>(context);
     char query[MAX_QUERY];
     if (http_server_request_get_query(request, query, sizeof(query)) >= sizeof(query)) {
-        return respond(request, 414, "Sign-in failed", "The address is too long.");
+        return respond(request, 414, tr("Sign-in failed"), tr("The address is too long."));
     }
     std::string value;
     RedirectOutcome outcome;
@@ -131,20 +133,20 @@ error_t CallbackServer::handle(HttpServerRequest* request, void* context) {
         }
     }
     if (duplicate) {
-        return respond(request, 200, "Already done", "This sign-in was already received. Return to your Tactility device.");
+        return respond(request, 200, tr("Already done"), tr("This sign-in was already received. Return to your Tactility device."));
     }
     if (outcome == RedirectOutcome::WrongState || outcome == RedirectOutcome::Incomplete) {
         // An old page, or a request from elsewhere on the network
-        return respond(request, 400, "Sign-in failed",
-                       "This link isn't for the sign-in that your Tactility device is waiting for. Start again "
-                       "on the device.");
+        return respond(request, 400, tr("Sign-in failed"),
+                       tr("This link isn't for the sign-in that your Tactility device is waiting for. Start again "
+                          "on the device."));
     }
     task_event_group_signal(self->eventGroup, self->eventBit);
     if (outcome == RedirectOutcome::Code) {
-        return respond(request, 200, "Almost done",
-                       "Your Tactility device received the authorization and is signing in. You can close this page.");
+        return respond(request, 200, tr("Almost done"),
+                       tr("Your Tactility device received the authorization and is signing in. You can close this page."));
     }
-    return respond(request, 200, "Sign-in cancelled", "Your Tactility device was told that access wasn't allowed.");
+    return respond(request, 200, tr("Sign-in cancelled"), tr("Your Tactility device was told that access wasn't allowed."));
 }
 
 }

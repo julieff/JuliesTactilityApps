@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "Api.h"
 #include "Text.h"
 
+#include <AppLocalisation.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -94,16 +96,16 @@ bool validStatusId(const std::string& id) {
 /** Appends the file of a photo to the body as the last part. @return an error, or nullptr */
 const char* appendPhoto(const std::string& path, std::string& body) {
     FILE* file = fopen(path.c_str(), "rb");
-    if (file == nullptr) return "This photo could not be read";
+    if (file == nullptr) return tr("This photo could not be read");
     long size = -1;
     if (fseek(file, 0, SEEK_END) == 0) size = ftell(file);
     if (size < 0 || fseek(file, 0, SEEK_SET) != 0) {
         fclose(file);
-        return "This photo could not be read";
+        return tr("This photo could not be read");
     }
     if (static_cast<size_t>(size) > MAX_UPLOAD_SIZE) {
         fclose(file);
-        return "This photo is larger than 4 MB";
+        return tr("This photo is larger than 4 MB");
     }
     unsigned char magic[8] = {};
     const size_t head = fread(magic, 1, sizeof(magic), file);
@@ -112,7 +114,7 @@ const char* appendPhoto(const std::string& path, std::string& body) {
     const bool jpeg = head >= 2 && magic[0] == 0xFF && magic[1] == 0xD8;
     if (!png && !jpeg) {
         fclose(file);
-        return "Only JPEG and PNG photos can be attached";
+        return tr("Only JPEG and PNG photos can be attached");
     }
     body += std::string("--") + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo." +
             (png ? "png\"\r\nContent-Type: image/png" : "jpg\"\r\nContent-Type: image/jpeg") + "\r\n\r\n";
@@ -123,7 +125,7 @@ const char* appendPhoto(const std::string& path, std::string& body) {
     void* volatile trial = std::malloc(needed + 1);
     if (trial == nullptr) {
         fclose(file);
-        return "Not enough memory to upload this photo";
+        return tr("Not enough memory to upload this photo");
     }
     std::free(trial);
     body.reserve(needed);
@@ -131,7 +133,7 @@ const char* appendPhoto(const std::string& path, std::string& body) {
     const bool read = fseek(file, 0, SEEK_SET) == 0 &&
                       fread(&body[start], 1, static_cast<size_t>(size), file) == static_cast<size_t>(size);
     fclose(file);
-    if (!read) return "This photo could not be read";
+    if (!read) return tr("This photo could not be read");
     body += std::string("\r\n--") + BOUNDARY + "--\r\n";
     return nullptr;
 }
@@ -140,18 +142,18 @@ const char* appendPhoto(const std::string& path, std::string& body) {
 void finishUpload(Http& http, const Job& job, const HttpResult& response, ApiResult& result) {
     std::string id;
     if (!jsonObjectString(response.body, "id", id) || !validStatusId(id)) {
-        result.error = "Invalid upload response";
+        result.error = tr("Invalid upload response");
         return;
     }
     int status = response.status;
     // 202 and 206 mean that the server is still working on it
     for (int attempt = 0; status == 202 || status == 206; attempt++) {
         if (attempt == 20) {
-            result.error = "The server took too long to process the photo";
+            result.error = tr("The server took too long to process the photo");
             return;
         }
         if (!http.wait(1500)) {
-            result.error = "Request cancelled";
+            result.error = tr("Request cancelled");
             return;
         }
         HttpResult check = http.request(job.credentials.origin, "/api/v1/media/" + id, "GET", job.credentials.token);
@@ -202,7 +204,7 @@ bool resolvePosition(Http& http, Job& job, ApiResult& result) {
 void executeHomeWindow(Http& http, const Job& job, ApiResult& result) {
     const std::string& minId = job.minId.empty() ? job.anchor : job.minId;
     if (!validStatusId(minId)) {
-        result.error = "Invalid timeline position";
+        result.error = tr("Invalid timeline position");
         return;
     }
     const std::string base = "/api/v1/timelines/home?limit=" + std::to_string(TIMELINE_PAGE);
@@ -236,7 +238,7 @@ void executeHomeWindow(Http& http, const Job& job, ApiResult& result) {
         return;
     }
     if (!validStatusId(oldestNewer)) {
-        result.error = "Invalid timeline position";
+        result.error = tr("Invalid timeline position");
         return;
     }
     // max_id is exclusive, so the page below the oldest newer post starts with the saved one
@@ -287,11 +289,11 @@ ApiResult execute(Http& http, const Job& job) {
     result.pinnedOnly = job.pinnedOnly;
     std::string origin;
     if (!serverOrigin(job.credentials.origin, origin) || origin != job.credentials.origin) {
-        result.error = "Invalid HTTPS server origin";
+        result.error = tr("Invalid HTTPS server origin");
         return result;
     }
     if (needsToken(job.operation) && job.credentials.token.empty()) {
-        result.error = "Sign in first";
+        result.error = tr("Sign in first");
         return result;
     }
 
@@ -319,7 +321,7 @@ ApiResult execute(Http& http, const Job& job) {
             break;
         case Operation::Exchange:
             if (job.code.empty() || job.verifier.empty() || job.credentials.clientId.empty()) {
-                result.error = "Enter the authorization code";
+                result.error = tr("Enter the authorization code");
                 return result;
             }
             method = "POST";
@@ -341,7 +343,7 @@ ApiResult execute(Http& http, const Job& job) {
             path += std::to_string(TIMELINE_PAGE);
             if (!job.cursor.empty()) {
                 if (!validStatusId(job.cursor)) {
-                    result.error = "Invalid timeline position";
+                    result.error = tr("Invalid timeline position");
                     return result;
                 }
                 path += "&" + field("max_id", job.cursor);
@@ -351,15 +353,15 @@ ApiResult execute(Http& http, const Job& job) {
             break;
         case Operation::Post:
             if (job.text.empty() && job.mediaIds.empty()) {
-                result.error = "Write something first";
+                result.error = tr("Write something first");
                 return result;
             }
             if (!std::all_of(job.mediaIds.begin(), job.mediaIds.end(), validStatusId)) {
-                result.error = "Invalid photo";
+                result.error = tr("Invalid photo");
                 return result;
             }
             if (!job.statusId.empty() && !validStatusId(job.statusId)) {
-                result.error = "Invalid post";
+                result.error = tr("Invalid post");
                 return result;
             }
             method = "POST";
@@ -370,7 +372,7 @@ ApiResult execute(Http& http, const Job& job) {
             if (!job.statusId.empty()) body += "&" + field("in_reply_to_id", job.statusId);
             if (!job.visibility.empty()) {
                 if (visibilityRank(job.visibility) < 0) {
-                    result.error = "Invalid visibility";
+                    result.error = tr("Invalid visibility");
                     return result;
                 }
                 body += "&" + field("visibility", job.visibility);
@@ -396,7 +398,7 @@ ApiResult execute(Http& http, const Job& job) {
         case Operation::Favourite:
         case Operation::Boost:
             if (!validStatusId(job.statusId)) {
-                result.error = "Invalid post";
+                result.error = tr("Invalid post");
                 return result;
             }
             method = "POST";
@@ -407,7 +409,7 @@ ApiResult execute(Http& http, const Job& job) {
             break;
         case Operation::Search:
             if (job.query.find_first_not_of(" \t") == std::string::npos || job.query.size() > MAX_SEARCH_QUERY) {
-                result.error = "Enter what to search for, up to 256 characters";
+                result.error = tr("Enter what to search for, up to 256 characters");
                 return result;
             }
             path = "/api/v2/search?" + field("q", job.query) + "&limit=10&resolve=true";
@@ -415,7 +417,7 @@ ApiResult execute(Http& http, const Job& job) {
             break;
         case Operation::Profile:
             if (!validStatusId(job.accountId)) {
-                result.error = "Invalid account";
+                result.error = tr("Invalid account");
                 return result;
             }
             path = "/api/v1/accounts/" + job.accountId;
@@ -423,7 +425,7 @@ ApiResult execute(Http& http, const Job& job) {
             break;
         case Operation::ProfileStatuses:
             if (!validStatusId(job.accountId)) {
-                result.error = "Invalid account";
+                result.error = tr("Invalid account");
                 return result;
             }
             path = "/api/v1/accounts/" + job.accountId + "/statuses?limit=" + std::to_string(TIMELINE_PAGE);
@@ -431,7 +433,7 @@ ApiResult execute(Http& http, const Job& job) {
                 path += "&pinned=true";
             } else if (!job.cursor.empty()) {
                 if (!validStatusId(job.cursor)) {
-                    result.error = "Invalid timeline position";
+                    result.error = tr("Invalid timeline position");
                     return result;
                 }
                 path += "&" + field("max_id", job.cursor);
@@ -440,7 +442,7 @@ ApiResult execute(Http& http, const Job& job) {
             break;
         case Operation::Relationship:
             if (!validStatusId(job.accountId)) {
-                result.error = "Invalid account";
+                result.error = tr("Invalid account");
                 return result;
             }
             path = "/api/v1/accounts/relationships?" + field("id[]", job.accountId);
@@ -453,7 +455,7 @@ ApiResult execute(Http& http, const Job& job) {
         case Operation::Block:
         case Operation::Unblock:
             if (!validStatusId(job.accountId)) {
-                result.error = "Invalid account";
+                result.error = tr("Invalid account");
                 return result;
             }
             method = "POST";
@@ -463,11 +465,11 @@ ApiResult execute(Http& http, const Job& job) {
         case Operation::Vote:
             // The poll's id is in statusId
             if (!validStatusId(job.statusId)) {
-                result.error = "Invalid poll";
+                result.error = tr("Invalid poll");
                 return result;
             }
             if (job.choices.empty()) {
-                result.error = "Choose an option first";
+                result.error = tr("Choose an option first");
                 return result;
             }
             method = "POST";
@@ -480,7 +482,7 @@ ApiResult execute(Http& http, const Job& job) {
         case Operation::Pin:
         case Operation::Unpin:
             if (!validStatusId(job.statusId)) {
-                result.error = "Invalid post";
+                result.error = tr("Invalid post");
                 return result;
             }
             method = "POST";
@@ -502,11 +504,11 @@ ApiResult execute(Http& http, const Job& job) {
         result.error = response.error;
         // Only a request without a token can be refused because the server wants a signed-in user
         if (job.operation == Operation::Public && token.empty() && (response.status == 401 || response.status == 422)) {
-            result.error = "This server only shows its public timeline to signed-in users";
+            result.error = tr("This server only shows its public timeline to signed-in users");
         }
         // A token from before a feature was added can't use it: the user signs in again to grant the scope
         if (response.status == 403 && needsNewScope(job.operation)) {
-            result.error += ". Sign out and sign in again to allow this";
+            result.error = format(tr("%s. Sign out and sign in again to allow this"), result.error.c_str());
         }
         return result;
     }
@@ -514,16 +516,16 @@ ApiResult execute(Http& http, const Job& job) {
         case Operation::Register:
             if (!jsonObjectString(response.body, "client_id", result.credentials.clientId) ||
                 !jsonObjectString(response.body, "client_secret", result.credentials.clientSecret)) {
-                result.error = "Invalid app registration response";
+                result.error = tr("Invalid app registration response");
             }
             break;
         case Operation::Exchange:
             if (!jsonObjectString(response.body, "access_token", result.credentials.token)) {
-                result.error = "Invalid token response";
+                result.error = tr("Invalid token response");
             }
             break;
         case Operation::Verify:
-            if (!parseAccount(response.body, result.account)) result.error = "Invalid account response";
+            if (!parseAccount(response.body, result.account)) result.error = tr("Invalid account response");
             break;
         case Operation::Public:
         case Operation::Home:
@@ -534,11 +536,11 @@ ApiResult execute(Http& http, const Job& job) {
             parseSearch(response.body, result.search, result.error);
             break;
         case Operation::Profile:
-            if (!parseProfile(response.body, result.profile)) result.error = "Invalid account response";
+            if (!parseProfile(response.body, result.profile)) result.error = tr("Invalid account response");
             break;
         case Operation::Relationship:
             if (!parseRelationships(response.body, result.relationships) || result.relationships.empty()) {
-                result.error = "Invalid relationship response";
+                result.error = tr("Invalid relationship response");
             }
             break;
         case Operation::Follow:
@@ -547,19 +549,19 @@ ApiResult execute(Http& http, const Job& job) {
         case Operation::Unmute:
         case Operation::Block:
         case Operation::Unblock:
-            if (!parseRelationship(response.body, result.relationship)) result.error = "Invalid relationship response";
+            if (!parseRelationship(response.body, result.relationship)) result.error = tr("Invalid relationship response");
             break;
         case Operation::Vote:
-            if (!parsePoll(response.body, result.poll)) result.error = "Invalid poll response";
+            if (!parsePoll(response.body, result.poll)) result.error = tr("Invalid poll response");
             break;
         case Operation::Pin:
         case Operation::Unpin:
-            if (!parseStatus(response.body, result.status)) result.error = "Invalid post response";
+            if (!parseStatus(response.body, result.status)) result.error = tr("Invalid post response");
             break;
         case Operation::Post: {
             std::string id;
             if (!jsonObjectString(response.body, "id", id)) {
-                result.error = "The server's answer to the post was invalid";
+                result.error = tr("The server's answer to the post was invalid");
                 result.uncertain = true;
             }
             break;

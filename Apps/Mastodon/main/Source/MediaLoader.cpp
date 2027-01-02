@@ -2,6 +2,7 @@
 #include "MediaLoader.h"
 #include "Dither.h"
 
+#include <AppLocalisation.h>
 #include <Image.h>
 
 #include <cstdlib>
@@ -18,10 +19,10 @@ constexpr uint64_t MAX_DECODE_MEMORY = 64 * 1024 * 1024;
 #endif
 constexpr size_t MAX_FILE_SIZE = 2 * 1024 * 1024;
 
-constexpr const char* NETWORK_ERROR = "Couldn't download this picture";
-constexpr const char* FORMAT_ERROR = "This picture's format isn't supported";
-constexpr const char* DECODE_ERROR = "Couldn't decode this picture";
-constexpr const char* SIZE_ERROR = "This picture is too large for this device";
+constexpr const char* NETWORK_ERROR = tr_noop("Couldn't download this picture");
+constexpr const char* FORMAT_ERROR = tr_noop("This picture's format isn't supported");
+constexpr const char* DECODE_ERROR = tr_noop("Couldn't decode this picture");
+constexpr const char* SIZE_ERROR = tr_noop("This picture is too large for this device");
 
 /** A growing buffer in external memory */
 struct File {

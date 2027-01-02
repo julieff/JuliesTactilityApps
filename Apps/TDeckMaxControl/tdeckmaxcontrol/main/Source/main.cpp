@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "../../../shared/TDeckMaxShared.h"
 
+#include <AppLocalisation.h>
 #include <app/event.h>
 #include <app/manager.h>
 #include <app/scheduler.h>
@@ -33,7 +35,7 @@ using tdeckmax_shared::BRIGHTNESS_UNSET;
 constexpr const char* TAG = "TDeckMaxControl";
 constexpr TickType_t SAVE_DEBOUNCE = pdMS_TO_TICKS(400);
 constexpr int32_t TIMEOUT_VALUES[] = { 0, 10, 30, 60, 120, 300, 600 };
-constexpr const char* TIMEOUT_OPTIONS = "Off\n10 seconds\n30 seconds\n1 minute\n2 minutes\n5 minutes\n10 minutes";
+constexpr const char* TIMEOUT_OPTIONS = tr_noop("Off\n10 seconds\n30 seconds\n1 minute\n2 minutes\n5 minutes\n10 minutes");
 constexpr uint32_t EXTERNAL_ANTENNA = 0;
 constexpr uint32_t INTERNAL_ANTENNA = 1;
 
@@ -114,12 +116,12 @@ AntennaRadio acquireAntennaRadio() {
 
 const char* antennaName(uint32_t antenna) {
     if (antenna == EXTERNAL_ANTENNA) {
-        return "External";
+        return tr("External");
     }
     if (antenna == INTERNAL_ANTENNA) {
-        return "Internal";
+        return tr("Internal");
     }
-    return "Unknown";
+    return tr("Unknown");
 }
 
 BacklightInfo probe(const char* name) {
@@ -225,9 +227,9 @@ void onIdleKeyboardChanged(lv_event_t* event) {
 void updateAntennaSelection(Context* context) {
     if (context->antennaStatus != nullptr) {
         if (context->antennaAvailable) {
-            lv_label_set_text_fmt(context->antennaStatus, "Selected: %s antenna", antennaName(context->antenna));
+            lv_label_set_text_fmt(context->antennaStatus, tr("Selected: %s antenna"), antennaName(context->antenna));
         } else {
-            lv_label_set_text(context->antennaStatus, "No configurable antenna switch found.");
+            lv_label_set_text(context->antennaStatus, tr("No configurable antenna switch found."));
         }
     }
     if (context->externalAntennaButton != nullptr) {
@@ -269,11 +271,11 @@ void onAntennaSelected(lv_event_t* event) {
 
     updateAntennaSelection(context);
     if (error == ERROR_INVALID_STATE && context->antennaStatus != nullptr) {
-        lv_label_set_text(context->antennaStatus, "Turn the radio off before switching antennas.");
+        lv_label_set_text(context->antennaStatus, tr("Turn the radio off before switching antennas."));
     } else if (error == ERROR_NOT_SUPPORTED && context->antennaStatus != nullptr) {
-        lv_label_set_text(context->antennaStatus, "Antenna switching is not supported.");
+        lv_label_set_text(context->antennaStatus, tr("Antenna switching is not supported."));
     } else if (context->antennaStatus != nullptr) {
-        lv_label_set_text(context->antennaStatus, "Could not switch antennas.");
+        lv_label_set_text(context->antennaStatus, tr("Could not switch antennas."));
     }
     LOG_E(TAG, "Could not select antenna %u: %s", static_cast<unsigned>(antenna), error_to_string(error));
 }
@@ -317,7 +319,7 @@ void createBacklightCard(lv_obj_t* parent, Context* context, const char* title, 
     lv_label_set_text(title_label, title);
     lv_obj_set_flex_grow(title_label, 1);
     if (!info.available) {
-        lv_label_set_text(title_label, "No backlight device found");
+        lv_label_set_text(title_label, tr("No backlight device found"));
         return;
     }
     auto* toggle = lv_switch_create(header);
@@ -381,14 +383,30 @@ lv_obj_t* createAntennaButton(lv_obj_t* parent, Context* context, const char* la
     return button;
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* context = static_cast<Context*>(userData);
+void onRootDeleted(lv_event_t* event) {
+    auto* context = static_cast<Context*>(lv_event_get_user_data(event));
+    context->displaySlider = nullptr;
+    context->displayLabel = nullptr;
+    context->displaySwitch = nullptr;
+    context->keyboardSwitch = nullptr;
+    context->keyboardSlider = nullptr;
+    context->keyboardLabel = nullptr;
+    context->tabs = nullptr;
+    context->backlightPage = nullptr;
+    context->antennaPage = nullptr;
+    context->antennaStatus = nullptr;
+    context->externalAntennaButton = nullptr;
+    context->internalAntennaButton = nullptr;
+}
+
+void createWidgets(lv_obj_t* parent, Context* context) {
+    lv_obj_add_event_cb(parent, onRootDeleted, LV_EVENT_DELETE, context);
     const lv_coord_t padding = lvgl_get_ui_density() == LVGL_UI_DENSITY_COMPACT ? 6 : 10;
 
     lv_obj_set_flex_flow(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scrollable(parent, false);
 
-    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "T-Deck Max Control");
+    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, tr("T-Deck Max Control"));
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, context);
 
     auto* content = lv_obj_create(parent);
@@ -402,8 +420,8 @@ void createWidgets(lv_obj_t* parent, void* userData) {
 
     context->tabs = lvgl_tabs_create(content);
     lvgl_tabs_set_mode(context->tabs, LVGL_TABS_MODE_WRAP);
-    lvgl_tabs_add_tab(context->tabs, "Backlight");
-    lvgl_tabs_add_tab(context->tabs, "Antenna");
+    lvgl_tabs_add_tab(context->tabs, tr("Backlight"));
+    lvgl_tabs_add_tab(context->tabs, tr("Antenna"));
     lvgl_tabs_set_selected(context->tabs, 0);
     lv_obj_add_event_cb(context->tabs, onTabChanged, LV_EVENT_VALUE_CHANGED, context);
 
@@ -411,16 +429,16 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     context->antennaPage = createPage(content, false, padding);
 
     // The display slider can't reach its minimum, which would turn the screen off with no way back
-    createBacklightCard(context->backlightPage, context, "Display backlight", context->display,
+    createBacklightCard(context->backlightPage, context, tr("Display backlight"), context->display,
                         context->displayBrightness.load(), context->display.min + 1, context->displayOn.load(),
                         &context->displaySlider, &context->displayLabel, &context->displaySwitch);
-    createBacklightCard(context->backlightPage, context, "Keyboard backlight", context->keyboard,
+    createBacklightCard(context->backlightPage, context, tr("Keyboard backlight"), context->keyboard,
                         context->keyboardBrightness.load(), context->keyboard.min, context->keyboardOn.load(),
                         &context->keyboardSlider, &context->keyboardLabel, &context->keyboardSwitch);
 
-    auto* idleCard = createCard(context->backlightPage, "Turn off after inactivity");
+    auto* idleCard = createCard(context->backlightPage, tr("Turn off after inactivity"));
     auto* timeout = lv_dropdown_create(idleCard);
-    lv_dropdown_set_options(timeout, TIMEOUT_OPTIONS);
+    lv_dropdown_set_options(timeout, tr(TIMEOUT_OPTIONS));
     uint32_t selected = 0;
     for (uint32_t i = 0; i < sizeof(TIMEOUT_VALUES) / sizeof(TIMEOUT_VALUES[0]); i++) {
         if (TIMEOUT_VALUES[i] == context->timeoutSeconds.load()) {
@@ -430,18 +448,18 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     lv_dropdown_set_selected(timeout, selected);
     lv_obj_set_width(timeout, LV_PCT(100));
     lv_obj_add_event_cb(timeout, onTimeoutChanged, LV_EVENT_VALUE_CHANGED, context);
-    createSwitchRow(idleCard, "Display", context->idleDisplay.load(), onIdleDisplayChanged, context);
-    createSwitchRow(idleCard, "Keyboard", context->idleKeyboard.load(), onIdleKeyboardChanged, context);
+    createSwitchRow(idleCard, tr("Display"), context->idleDisplay.load(), onIdleDisplayChanged, context);
+    createSwitchRow(idleCard, tr("Keyboard"), context->idleKeyboard.load(), onIdleKeyboardChanged, context);
 
     auto* hint = lv_label_create(idleCard);
     lv_obj_set_width(hint, LV_PCT(100));
     lv_label_set_long_mode(hint, LV_LABEL_LONG_WRAP);
-    lv_label_set_text(hint, "Runs in the background. Touch or press a key to turn the backlight back on.");
+    lv_label_set_text(hint, tr("Runs in the background. Touch or press a key to turn the backlight back on."));
 
-    auto* antennaCard = createCard(context->antennaPage, "LoRa antenna");
+    auto* antennaCard = createCard(context->antennaPage, tr("LoRa antenna"));
     auto* antennaRow = createRow(antennaCard);
-    context->externalAntennaButton = createAntennaButton(antennaRow, context, "External", EXTERNAL_ANTENNA);
-    context->internalAntennaButton = createAntennaButton(antennaRow, context, "Internal", INTERNAL_ANTENNA);
+    context->externalAntennaButton = createAntennaButton(antennaRow, context, tr("External"), EXTERNAL_ANTENNA);
+    context->internalAntennaButton = createAntennaButton(antennaRow, context, tr("Internal"), INTERNAL_ANTENNA);
     context->antennaStatus = lv_label_create(antennaCard);
     lv_obj_set_width(context->antennaStatus, LV_PCT(100));
     lv_label_set_long_mode(context->antennaStatus, LV_LABEL_LONG_WRAP);
@@ -449,23 +467,7 @@ void createWidgets(lv_obj_t* parent, void* userData) {
     auto* antennaHint = lv_label_create(antennaCard);
     lv_obj_set_width(antennaHint, LV_PCT(100));
     lv_label_set_long_mode(antennaHint, LV_LABEL_LONG_WRAP);
-    lv_label_set_text(antennaHint, "The radio must be off to change antennas.");
-}
-
-void destroyWidgets(void* userData) {
-    auto* context = static_cast<Context*>(userData);
-    context->displaySlider = nullptr;
-    context->displayLabel = nullptr;
-    context->displaySwitch = nullptr;
-    context->keyboardSwitch = nullptr;
-    context->keyboardSlider = nullptr;
-    context->keyboardLabel = nullptr;
-    context->tabs = nullptr;
-    context->backlightPage = nullptr;
-    context->antennaPage = nullptr;
-    context->antennaStatus = nullptr;
-    context->externalAntennaButton = nullptr;
-    context->internalAntennaButton = nullptr;
+    lv_label_set_text(antennaHint, tr("The radio must be off to change antennas."));
 }
 
 void syncIdleService(int32_t timeoutSeconds) {
@@ -516,6 +518,7 @@ void applySavedBacklight(const char* name, int32_t brightness, bool on, const ch
 extern "C" {
 
 int main(int argc, char* argv[]) {
+    AppL10nScope l10n("tactility.tdeckmaxcontrol");
     Context context;
     context.appInstanceId = app_scheduler_current_app_id();
     task_event_group_construct(&context.eventGroup);
@@ -546,12 +549,17 @@ int main(int argc, char* argv[]) {
                         "keyboard");
     syncIdleService(settings.timeoutSeconds);
 
-    WindowId window = window_manager_create_ext(context.appInstanceId, createWidgets, destroyWidgets, &context);
-
-    bool shouldClose = false;
+    WindowId window = 0;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(context.appInstanceId, &context.eventGroup, &window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         const TickType_t timeout = context.dirty.load() ? SAVE_DEBOUNCE : portMAX_DELAY;
         task_event_group_wait_any(&context.eventGroup, nullptr, timeout);
+        WindowContent content {};
+        if (window_manager_begin(window, &content)) {
+            if (content.is_new) createWidgets(content.root, &context);
+            window_manager_end(window);
+        }
 
         AppEvent event {};
         while (app_event_poll(&subscription, &event) == ERROR_NONE) {
@@ -571,7 +579,7 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    window_manager_remove(window);
+    window_manager_close(window);
     if (context.dirty.load()) {
         context.dirty.store(false);
         if (!save(&context)) {

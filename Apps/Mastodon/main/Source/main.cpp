@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "App.h"
 
+#include <AppLocalisation.h>
 #include <app/event.h>
 #include <app/scheduler.h>
 #include <lvgl/lvgl.h>
@@ -30,6 +32,7 @@ bool isBlackAndWhite() {
 extern "C" {
 
 int main(int argc, char* argv[]) {
+    AppL10nScope l10n("julieff.mastodon");
     std::unique_ptr<mastodon::App, mastodon::AppDeleter> app(tt::newObject<mastodon::App>());
     if (app == nullptr) return 1;
     app->appInstanceId = app_scheduler_current_app_id();
@@ -49,14 +52,17 @@ int main(int argc, char* argv[]) {
     AppEventSubscription subscription {};
     check(app_event_subscribe(&subscription, &eventGroup) == ERROR_NONE);
 
-    WindowId window = window_manager_create_ext(app->appInstanceId, mastodon::createWidgets, mastodon::destroyWidgets,
-                                                app.get());
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(app->appInstanceId, &eventGroup, &app->window, nullptr) != ERROR_NONE;
     mastodon::startApp(app.get());
 
-    bool shouldClose = false;
     while (!shouldClose) {
         uint32_t flags = 0;
         task_event_group_wait_any(&eventGroup, &flags, portMAX_DELAY);
+        {
+            // Builds the widgets of a window that is shown again
+            mastodon::WindowScope scope(app.get());
+        }
         if ((flags & resultBit) != 0) mastodon::handleResult(app.get());
         if ((flags & app->callbackBit) != 0) mastodon::handleCallback(app.get());
         if ((flags & app->actionBit) != 0) mastodon::handleActions(app.get());
@@ -77,7 +83,7 @@ int main(int argc, char* argv[]) {
     app->callback.stop();
     mastodon::storePosition(app.get());
     // Waits for dialog results, which still push actions
-    window_manager_remove(window);
+    window_manager_close(app->window);
     mastodon::freePictures(app.get());
     check(app_event_unsubscribe(&subscription) == ERROR_NONE);
     task_event_group_release_bit(&eventGroup, app->actionBit);

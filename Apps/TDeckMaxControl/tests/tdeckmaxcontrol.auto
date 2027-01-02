@@ -1,0 +1,24 @@
+# T-Deck Max Control: switches between the tabs, and builds the window again after another app covered it
+# It changes no setting.
+timeout 8000
+start tactility.tdeckmaxcontrol
+wait app tactility.tdeckmaxcontrol
+wait label[text="Turn off after inactivity"]
+click tabs_tab[text="Antenna"]
+wait label[text="LoRa antenna"]
+check exists button[text="External"]
+check exists button[text="Internal"]
+check missing label[text="Turn off after inactivity"]
+start tactility.systeminfo
+wait app tactility.systeminfo
+stop tactility.systeminfo
+wait app tactility.tdeckmaxcontrol
+wait label[text="Turn off after inactivity"]
+check exists label[text="Turn off after inactivity"]
+# Close it while it is covered
+start tactility.systeminfo
+wait app tactility.systeminfo
+stop tactility.tdeckmaxcontrol
+wait stopped tactility.tdeckmaxcontrol
+check stopped tactility.tdeckmaxcontrol
+stop tactility.systeminfo

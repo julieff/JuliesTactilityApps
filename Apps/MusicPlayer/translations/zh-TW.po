@@ -1,0 +1,150 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Audio output"
+msgstr "音訊輸出"
+
+msgid "Audio output is unavailable"
+msgstr "音訊輸出無法使用"
+
+msgid "Audio output timed out"
+msgstr "音訊輸出逾時"
+
+msgid "Audio output write failed"
+msgstr "寫入音訊輸出失敗"
+
+msgid "Cannot load playback settings"
+msgstr "無法載入播放設定"
+
+msgid "Cannot open audio output"
+msgstr "無法開啟音訊輸出"
+
+msgid "Cannot open folder (check SD card)"
+msgstr "無法開啟資料夾（請檢查 SD 卡）"
+
+msgid "Cannot open track"
+msgstr "無法開啟曲目"
+
+msgid "Cannot read MP3 position"
+msgstr "無法讀取 MP3 位置"
+
+msgid "Cannot read track information"
+msgstr "無法讀取曲目資訊"
+
+msgid "Cannot save playback settings"
+msgstr "無法儲存播放設定"
+
+msgid "Cannot seek track"
+msgstr "無法跳轉曲目位置"
+
+msgid "Choose a folder under /sdcard"
+msgstr "請選擇 /sdcard 下的資料夾"
+
+msgid "Could not open folder picker"
+msgstr "無法開啟資料夾選擇器"
+
+msgid "Could not read MP3 format"
+msgstr "無法讀取 MP3 格式"
+
+msgid "Could not start folder scan task"
+msgstr "無法開始掃描資料夾"
+
+msgid "Could not start playback task"
+msgstr "無法開始播放"
+
+msgid "Finished"
+msgstr "播放結束"
+
+msgid "Folder picker cleanup failed"
+msgstr "資料夾選擇器未能正常關閉"
+
+msgid "Folder selection failed"
+msgstr "選擇資料夾失敗"
+
+msgid "Free-format MP3 unsupported"
+msgstr "不支援自由格式的 MP3"
+
+msgid "MP3 decode failed"
+msgstr "MP3 解碼失敗"
+
+msgid "MP3 decode stalled"
+msgstr "MP3 解碼停滯"
+
+msgid "MP3 decoder unavailable"
+msgstr "MP3 解碼器無法使用"
+
+msgid "MP3 format changed during playback"
+msgstr "播放時 MP3 格式改變"
+
+msgid "MP3 frame read failed"
+msgstr "讀取 MP3 音框失敗"
+
+msgid "Music Player"
+msgstr "音樂播放器"
+
+msgid "Music Player Settings"
+msgstr "音樂播放器設定"
+
+msgid "No folders or supported audio files"
+msgstr "沒有資料夾或支援的音訊檔案"
+
+msgid "No output device"
+msgstr "沒有輸出裝置"
+
+msgid "No supported audio files found"
+msgstr "找不到支援的音訊檔案"
+
+msgid "No track selected"
+msgstr "未選擇曲目"
+
+msgid "Nothing playing"
+msgstr "未在播放"
+
+msgid "Now Playing"
+msgstr "現正播放"
+
+msgid "Opening track"
+msgstr "正在開啟曲目"
+
+msgid "Out of memory"
+msgstr "記憶體不足"
+
+msgid "Paused"
+msgstr "已暫停"
+
+msgid "Playing"
+msgstr "播放中"
+
+msgid "Ready"
+msgstr "就緒"
+
+msgid "Resume playback"
+msgstr "繼續播放"
+
+msgid "Saved position invalid; starting over"
+msgstr "儲存的位置無效，從頭開始播放"
+
+msgid "Scanning..."
+msgstr "掃描中..."
+
+msgid "Select an audio output"
+msgstr "請選擇音訊輸出"
+
+msgid "Stop playback"
+msgstr "停止播放"
+
+msgid "Stopped"
+msgstr "已停止"
+
+msgid "Track is no longer available"
+msgstr "曲目已無法使用"
+
+msgid "Unknown artist"
+msgstr "未知演出者"
+
+msgid "Volume"
+msgstr "音量"
+
+msgid "Volume control unavailable"
+msgstr "音量控制無法使用"

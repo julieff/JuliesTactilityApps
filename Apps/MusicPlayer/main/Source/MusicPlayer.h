@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include <array>
@@ -8,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include <AppLocalisation.h>
 #include <app/instance.h>
 #include <app/stream.h>
 #include <tactility/concurrent/task_event_group.h>
@@ -62,14 +64,15 @@ struct MusicPlayerContext {
     bool folderPickerStreamSubscribed = false;
     bool folderPickerClosing = false;
     TaskEventGroup* appEventGroup = nullptr;
+    uint32_t wakeBit = 0;
     AppStream folderPickerStream {};
     std::array<uint8_t, 1024> folderPickerBuffer {};
     WindowId window = 0;
     lv_obj_t* root = nullptr;
     MusicPlayerView view = MusicPlayerView::Library;
     MusicPlayerView returnView = MusicPlayerView::Library;
-    lv_timer_t* viewTimer = nullptr;
-    lv_timer_t* folderTimer = nullptr;
+    // The view must be built again. Guarded by the LVGL lock.
+    bool rebuild = false;
     std::mutex folderScanMutex;
     std::string pendingFolderPath;
     uint32_t folderScanGeneration = 0;
@@ -106,7 +109,7 @@ struct MusicPlayerContext {
     MusicResumeState resume;
 
     std::mutex statusMutex;
-    std::string statusText = "Ready";
+    std::string statusText = tr("Ready");
 
     std::string folderPath = "/sdcard";
     uint8_t volumePercent = 80;
@@ -134,8 +137,8 @@ struct MusicPlayerContext {
     lv_timer_t* refreshTimer = nullptr;
 };
 
-void musicPlayerCreateWidgets(lv_obj_t* parent, void* userData);
-void musicPlayerDestroyWidgets(void* userData);
+/** Builds what is new or changed in the window. Call it on the app task, without the LVGL lock. */
+void musicPlayerUpdateWindow(MusicPlayerContext* context);
 void musicPlayerTaskEntry(void* param);
 bool musicPlayerStartTask(MusicPlayerContext* context);
 void musicPlayerLoadResumeState(MusicPlayerContext* context);

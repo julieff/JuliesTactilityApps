@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "MusicPlayer.h"
 #include "Mp3Frame.h"
 
@@ -74,7 +75,7 @@ void saveResumeState(MusicPlayerContext* context, const MusicResumeState* curren
     Preferences* preferences = openResumePreferences();
     if (preferences == nullptr) {
         context->resumeSettingsDirty.store(true);
-        setStatus(context, "Cannot save playback settings");
+        setStatus(context, tr("Cannot save playback settings"));
         return;
     }
     preferences_put_bool(preferences, "resume_enabled", enabled);
@@ -120,14 +121,14 @@ bool writeDecoded(AudioStreamHandle stream, const uint8_t* data, size_t length, 
         if (error == ERROR_TIMEOUT) {
             if (++consecutiveTimeouts >= 20) {
                 LOG_E(MUSIC_PLAYER_TAG, "Audio output kept timing out");
-                setStatus(context, "Audio output timed out");
+                setStatus(context, tr("Audio output timed out"));
                 return false;
             }
             continue;
         }
         if (error != ERROR_NONE || bytesWritten == 0) {
             LOG_E(MUSIC_PLAYER_TAG, "Audio output write failed: %d", error);
-            setStatus(context, "Audio output write failed");
+            setStatus(context, tr("Audio output write failed"));
             return false;
         }
         consecutiveTimeouts = 0;
@@ -144,7 +145,7 @@ bool playDecoded(MusicPlayerContext* context, Device* outputDevice, AudioStreamH
                  uint64_t* bytesPlayed, PcmFormat* activeFormat) {
     if (sampleRate == 0 || channels == 0 || bitsPerSample == 0 || bitsPerSample % 8 != 0) {
         LOG_E(MUSIC_PLAYER_TAG, "Invalid MP3 output format");
-        setStatus(context, "Could not read MP3 format");
+        setStatus(context, tr("Could not read MP3 format"));
         return false;
     }
     if (*stream == nullptr) {
@@ -155,7 +156,7 @@ bool playDecoded(MusicPlayerContext* context, Device* outputDevice, AudioStreamH
         const error_t error = audio_stream_open_output(outputDevice, &config, stream);
         if (error != ERROR_NONE) {
             LOG_E(MUSIC_PLAYER_TAG, "Audio output open failed: %d", error);
-            setStatus(context, "Cannot open audio output");
+            setStatus(context, tr("Cannot open audio output"));
             return false;
         }
         *byteRate = sampleRate * channels * (bitsPerSample / 8);
@@ -168,7 +169,7 @@ bool playDecoded(MusicPlayerContext* context, Device* outputDevice, AudioStreamH
     } else if (activeFormat->sampleRate != sampleRate || activeFormat->channels != channels ||
                activeFormat->bitsPerSample != bitsPerSample) {
         LOG_E(MUSIC_PLAYER_TAG, "MP3 output format changed during playback");
-        setStatus(context, "MP3 format changed during playback");
+        setStatus(context, tr("MP3 format changed during playback"));
         return false;
     }
     return *byteRate != 0 && writeDecoded(*stream, decoded, decodedSize, context, checkpoint, *byteRate, bytesPlayed);
@@ -178,13 +179,13 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     FILE* file = fopen(track.path.c_str(), "rb");
     if (file == nullptr) {
         LOG_E(MUSIC_PLAYER_TAG, "Cannot open %s", track.path.c_str());
-        setStatus(context, "Cannot open track");
+        setStatus(context, tr("Cannot open track"));
         return false;
     }
     struct stat fileInfo {};
     if (stat(track.path.c_str(), &fileInfo) != 0) {
         LOG_E(MUSIC_PLAYER_TAG, "Cannot stat %s", track.path.c_str());
-        setStatus(context, "Cannot read track information");
+        setStatus(context, tr("Cannot read track information"));
         fclose(file);
         return false;
     }
@@ -199,13 +200,13 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
             saved.warmupOffset < 0 || saved.targetOffset < saved.warmupOffset ||
             saved.targetOffset > fileInfo.st_size || saved.warmupOffset > LONG_MAX) {
             LOG_W(MUSIC_PLAYER_TAG, "Saved position is invalid for %s; starting over", track.path.c_str());
-            setStatus(context, "Saved position invalid; starting over");
+            setStatus(context, tr("Saved position invalid; starting over"));
             saveResumeState(context, &checkpoint, true);
         } else {
             checkpoint = saved;
             if (fseek(file, static_cast<long>(checkpoint.warmupOffset), SEEK_SET) != 0) {
                 LOG_E(MUSIC_PLAYER_TAG, "Cannot seek %s to saved position", track.path.c_str());
-                setStatus(context, "Cannot seek track");
+                setStatus(context, tr("Cannot seek track"));
                 fclose(file);
                 return false;
             }
@@ -221,13 +222,13 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     }
     if (outputName.empty()) {
         fclose(file);
-        setStatus(context, "Select an audio output");
+        setStatus(context, tr("Select an audio output"));
         return false;
     }
     Device* outputDevice = nullptr;
     if (device_get_by_name(outputName.c_str(), &outputDevice) != ERROR_NONE || outputDevice == nullptr) {
         fclose(file);
-        setStatus(context, "Audio output is unavailable");
+        setStatus(context, tr("Audio output is unavailable"));
         return false;
     }
 
@@ -239,7 +240,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     const esp_audio_err_t decoderError = esp_audio_simple_dec_open(&decoderConfig, &decoder);
     if (decoderError != ESP_AUDIO_ERR_OK || decoder == nullptr) {
         LOG_E(MUSIC_PLAYER_TAG, "MP3 decoder open failed: %d", decoderError);
-        setStatus(context, "MP3 decoder unavailable");
+        setStatus(context, tr("MP3 decoder unavailable"));
         device_put(outputDevice);
         fclose(file);
         return false;
@@ -248,7 +249,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     auto* decoder = static_cast<mp3dec_t*>(memory_alloc(sizeof(mp3dec_t)));
     if (decoder == nullptr) {
         LOG_E(MUSIC_PLAYER_TAG, "Could not allocate MP3 decoder");
-        setStatus(context, "Out of memory");
+        setStatus(context, tr("Out of memory"));
         device_put(outputDevice);
         fclose(file);
         return false;
@@ -257,7 +258,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     void* decoderWorkspace = memory_alloc(mp3dec_scratch_size());
     if (decoderWorkspace == nullptr) {
         LOG_E(MUSIC_PLAYER_TAG, "Could not allocate MP3 decoder workspace");
-        setStatus(context, "Out of memory");
+        setStatus(context, tr("Out of memory"));
         memory_free(decoder);
         device_put(outputDevice);
         fclose(file);
@@ -267,7 +268,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     size_t decodedSize = INITIAL_OUTPUT_BUFFER_SIZE;
     uint8_t* decoded = static_cast<uint8_t*>(memory_alloc(decodedSize));
     if (decoded == nullptr) {
-        setStatus(context, "Out of memory");
+        setStatus(context, tr("Out of memory"));
         LOG_E(MUSIC_PLAYER_TAG, "Could not allocate MP3 decode output");
 #ifdef ESP_PLATFORM
         esp_audio_simple_dec_close(decoder);
@@ -289,7 +290,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
     bool success = true;
     bool reachedTarget = resumeTarget == 0;
     bool foundFrame = false;
-    setStatus(context, "Playing");
+    setStatus(context, tr("Playing"));
     saveResumeState(context, &checkpoint, true);
 
     while (!shouldStop(context)) {
@@ -302,11 +303,11 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         if (read != Mp3FrameRead::Frame) {
             if (read == Mp3FrameRead::Unsupported) {
                 LOG_E(MUSIC_PLAYER_TAG, "Free-format MP3 is unsupported");
-                setStatus(context, "Free-format MP3 unsupported");
+                setStatus(context, tr("Free-format MP3 unsupported"));
                 success = false;
             } else if (read == Mp3FrameRead::Error || (!foundFrame && resumeTarget == 0)) {
                 LOG_E(MUSIC_PLAYER_TAG, "MP3 frame read failed for %s", track.path.c_str());
-                setStatus(context, "MP3 frame read failed");
+                setStatus(context, tr("MP3 frame read failed"));
                 success = false;
             }
             break;
@@ -331,7 +332,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
                 uint8_t* resized = static_cast<uint8_t*>(memory_realloc(decoded, frame.needed_size));
                 if (resized == nullptr) {
                     LOG_E(MUSIC_PLAYER_TAG, "Could not resize MP3 decode output");
-                    setStatus(context, "Out of memory");
+                    setStatus(context, tr("Out of memory"));
                     success = false;
                     break;
                 }
@@ -346,7 +347,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
             if ((result != ESP_AUDIO_ERR_OK && result != ESP_AUDIO_ERR_CONTINUE && result != ESP_AUDIO_ERR_DATA_LACK) ||
                 raw.consumed > raw.len || frame.decoded_size > decodedSize) {
                 LOG_E(MUSIC_PLAYER_TAG, "MP3 decode failed: %d", result);
-                setStatus(context, "MP3 decode failed");
+                setStatus(context, tr("MP3 decode failed"));
                 success = false;
                 break;
             }
@@ -354,7 +355,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
                 esp_audio_simple_dec_info_t info {};
                 if (esp_audio_simple_dec_get_info(decoder, &info) != ESP_AUDIO_ERR_OK || info.sample_rate == 0 ||
                     info.channel == 0 || info.bits_per_sample == 0) {
-                    setStatus(context, "Could not read MP3 format");
+                    setStatus(context, tr("Could not read MP3 format"));
                     success = false;
                     break;
                 }
@@ -369,7 +370,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
             if (raw.consumed == 0) {
                 if (result == ESP_AUDIO_ERR_DATA_LACK && !reachedTarget) break;
                 LOG_E(MUSIC_PLAYER_TAG, "MP3 decoder did not consume a frame");
-                setStatus(context, "MP3 decode stalled");
+                setStatus(context, tr("MP3 decode stalled"));
                 success = false;
                 break;
             }
@@ -383,7 +384,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
                                                 decoderWorkspace);
         if (samples < 0) {
             LOG_E(MUSIC_PLAYER_TAG, "MP3 decode failed");
-            setStatus(context, "MP3 decode failed");
+            setStatus(context, tr("MP3 decode failed"));
             success = false;
         } else if (samples > 0 && reachedTarget) {
             const size_t decodedBytes = static_cast<size_t>(samples) * info.channels * sizeof(mp3d_sample_t);
@@ -400,7 +401,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
         if (!wroteFrame) continue;
         const long nextOffset = ftell(file);
         if (nextOffset < 0) {
-            setStatus(context, "Cannot read MP3 position");
+            setStatus(context, tr("Cannot read MP3 position"));
             success = false;
             break;
         }
@@ -413,7 +414,7 @@ bool playTrack(MusicPlayerContext* context, const MusicTrack& track) {
 #ifndef ESP_PLATFORM
     if (success && !shouldStop(context) && stream == nullptr && (resumeTarget == 0 || reachedTarget)) {
         LOG_E(MUSIC_PLAYER_TAG, "MP3 contains no decodable audio");
-        setStatus(context, "MP3 decode failed");
+        setStatus(context, tr("MP3 decode failed"));
         success = false;
     }
 #endif
@@ -453,7 +454,7 @@ void consumePendingStart(MusicPlayerContext* context, int32_t* trackIndex) {
 void musicPlayerLoadResumeState(MusicPlayerContext* context) {
     Preferences* preferences = openResumePreferences();
     if (preferences == nullptr) {
-        setStatus(context, "Cannot load playback settings");
+        setStatus(context, tr("Cannot load playback settings"));
         return;
     }
     bool enabled = false;
@@ -545,7 +546,7 @@ void musicPlayerTaskEntry(void* param) {
         MusicTrack track;
         if (!getTrack(context, requestedIndex, &track)) {
             context->playbackState.store(MusicPlaybackState::Idle);
-            setStatus(context, "Track is no longer available");
+            setStatus(context, tr("Track is no longer available"));
             continue;
         }
         context->stopRequested.store(false);
@@ -564,9 +565,9 @@ void musicPlayerTaskEntry(void* param) {
         if (finishedNormally && !context->stopRequested.load() && !context->shutdown.load()) {
             const int32_t nextIndex = musicPlayerNextIndex(context, requestedIndex, true, true);
             if (nextIndex >= 0) musicPlayerRequestQueueStart(context, nextIndex);
-            else setStatus(context, "Finished");
+            else setStatus(context, tr("Finished"));
         } else if (context->stopRequested.load() && !context->shutdown.load()) {
-            setStatus(context, "Stopped");
+            setStatus(context, tr("Stopped"));
         }
     }
     saveResumeState(context, nullptr, false);

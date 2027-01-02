@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "MusicPlayer.h"
 
 #include <app/event.h>
@@ -15,6 +16,7 @@
 extern "C" {
 
 int main(int argc, char* argv[]) {
+    AppL10nScope l10n("tactility.musicplayer");
     MusicPlayerContext context {};
     context.appInstanceId = app_scheduler_current_app_id();
 
@@ -46,25 +48,25 @@ int main(int argc, char* argv[]) {
     if (!musicPlayerStartTask(&context)) {
         LOG_E(MUSIC_PLAYER_TAG, "Could not start playback task");
         std::lock_guard lock(context.statusMutex);
-        context.statusText = "Could not start playback task";
+        context.statusText = tr("Could not start playback task");
     }
     if (!musicPlayerStartScanTask(&context)) {
         LOG_E(MUSIC_PLAYER_TAG, "Could not start folder scan task");
         std::lock_guard lock(context.statusMutex);
-        context.statusText = "Could not start folder scan task";
+        context.statusText = tr("Could not start folder scan task");
     }
     TaskEventGroup eventGroup {};
     task_event_group_construct(&eventGroup);
+    check(task_event_group_claim_bit(&eventGroup, &context.wakeBit) == ERROR_NONE);
     context.appEventGroup = &eventGroup;
     AppEventSubscription subscription {};
     check(app_event_subscribe(&subscription, &eventGroup) == ERROR_NONE);
 
-    context.window = window_manager_create_ext(context.appInstanceId, musicPlayerCreateWidgets,
-                                               musicPlayerDestroyWidgets, &context);
-
-    bool shouldClose = false;
+    // Without a window the app has no way to close, so it ends
+    bool shouldClose = window_manager_open(context.appInstanceId, &eventGroup, &context.window, nullptr) != ERROR_NONE;
     while (!shouldClose) {
         task_event_group_wait_any(&eventGroup, nullptr, portMAX_DELAY);
+        musicPlayerUpdateWindow(&context);
         AppEvent event {};
         while (app_event_poll(&subscription, &event) == ERROR_NONE) {
             if (event.type == APP_EVENT_RESULT) {
@@ -82,13 +84,14 @@ int main(int argc, char* argv[]) {
     while (!musicPlayerStopFolderPicker(&context)) {
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
-    window_manager_remove(context.window);
+    window_manager_close(context.window);
     context.shutdown.store(true);
     musicPlayerRequestStop(&context);
     while (context.task.load() != nullptr || context.scanTaskRunning.load()) {
         vTaskDelay(pdMS_TO_TICKS(10));
     }
     check(app_event_unsubscribe(&subscription) == ERROR_NONE);
+    task_event_group_release_bit(&eventGroup, context.wakeBit);
     task_event_group_destruct(&eventGroup);
     return 0;
 }

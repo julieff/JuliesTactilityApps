@@ -7,6 +7,7 @@
 #include <tactility/device.h>
 #include <tactility/freertos/task.h>
 
+#include <AppLocalisation.h>
 #include <crypt/crypt.h>
 
 #include "Import.h"
@@ -148,26 +149,24 @@ void WebAdd::describe(WebState& state) const {
     char address[16] = {};
     Device* wifi = findWifi();
     if (hotspot) {
-        snprintf(state.network, sizeof(state.network), "Hotspot %s", hotspotName);
+        snprintf(state.network, sizeof(state.network), tr("Hotspot %s, password %s"), hotspotName, hotspotPassword);
         snprintf(state.joinCode, sizeof(state.joinCode), "%s", joinCode);
         if (wifi != nullptr && wifi_access_point_get_ipv4_address(wifi, address) == ERROR_NONE) {
             snprintf(state.url, sizeof(state.url), "http://%s:%u%s", address, port, pagePath);
         }
-        const size_t length = strlen(state.network);
-        snprintf(state.network + length, sizeof(state.network) - length, ", password %s", hotspotPassword);
     } else if (wifi == nullptr) {
         // Without a Wi-Fi driver the operating system manages the network, as in the simulator
-        snprintf(state.network, sizeof(state.network), "Open on this computer:");
+        snprintf(state.network, sizeof(state.network), "%s", tr("Open on this computer:"));
         snprintf(state.url, sizeof(state.url), "http://localhost:%u%s", port, pagePath);
     } else {
         state.canStartHotspot = true;
         WifiStationState station = WIFI_STATION_STATE_DISCONNECTED;
         if (wifi_get_station_state(wifi, &station) == ERROR_NONE && station == WIFI_STATION_STATE_CONNECTED &&
             wifi_station_get_ipv4_address(wifi, address) == ERROR_NONE) {
-            snprintf(state.network, sizeof(state.network), "On the same Wi-Fi, open:");
+            snprintf(state.network, sizeof(state.network), "%s", tr("On the same Wi-Fi, open:"));
             snprintf(state.url, sizeof(state.url), "http://%s:%u%s", address, port, pagePath);
         } else {
-            snprintf(state.network, sizeof(state.network), "Not connected to Wi-Fi. Connect, or start the hotspot.");
+            snprintf(state.network, sizeof(state.network), "%s", tr("Not connected to Wi-Fi. Connect, or start the hotspot."));
         }
     }
     if (wifi != nullptr) device_put(wifi);
@@ -199,7 +198,7 @@ void WebAdd::start(WebState& state) {
             http_server_free(server);
             server = nullptr;
             state = WebState();
-            snprintf(state.network, sizeof(state.network), "Could not start the web server.");
+            snprintf(state.network, sizeof(state.network), "%s", tr("Could not start the web server."));
             return;
         }
     }
@@ -246,7 +245,7 @@ void WebAdd::startHotspot(WebState& state) {
     crypto_wipe(config.password, sizeof(config.password));
     device_put(wifi);
     describe(state);
-    if (!hotspot) snprintf(state.network, sizeof(state.network), "Could not start the hotspot.");
+    if (!hotspot) snprintf(state.network, sizeof(state.network), "%s", tr("Could not start the hotspot."));
 }
 
 void WebAdd::stop() {

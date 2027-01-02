@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include <string>
@@ -31,6 +32,9 @@ enum class RedirectOutcome {
  * @param[out] value the code, or a short description of the error
  */
 RedirectOutcome parseRedirect(const std::string& query, const std::string& expectedState, std::string& value);
+
+/** Like snprintf(), for a format that can be translated */
+std::string format(const char* text, ...);
 
 // What a failed HTTP status means to the user. serverMessage is the "error" of the response, or empty.
 std::string httpStatusMessage(int status, const std::string& serverMessage);

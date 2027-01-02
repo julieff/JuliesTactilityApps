@@ -1,0 +1,297 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "%u message(s) queued."
+msgstr "%u 則訊息等待傳送。"
+
+msgid "10 seconds\n30 seconds\n60 seconds\n120 seconds"
+msgstr "10 秒\n30 秒\n60 秒\n120 秒"
+
+msgid "50 messages\n100 messages\n200 messages"
+msgstr "50 則訊息\n100 則訊息\n200 則訊息"
+
+msgid "A7682E device is present but its SMS API is not ready (error %d)."
+msgstr "已找到 A7682E，但其簡訊 API 尚未就緒（錯誤 %d）。"
+
+msgid "A7682E is not ready."
+msgstr "A7682E 尚未就緒。"
+
+msgid "A7682E status unavailable (error %d)."
+msgstr "無法取得 A7682E 狀態（錯誤 %d）。"
+
+msgid "Cancel"
+msgstr "取消"
+
+msgid "Cannot delete: a send or modem deletion is pending."
+msgstr "無法刪除：有傳送或數據機刪除作業尚未完成。"
+
+msgid "Cannot read or save SMS settings; retrying."
+msgstr "無法讀取或儲存簡訊設定，正在重試。"
+
+msgid "Cannot read or save the power setting; retrying."
+msgstr "無法讀取或儲存電源設定，正在重試。"
+
+msgid "Changing modem power..."
+msgstr "正在切換數據機電源..."
+
+msgid "Checking unfinished deletions..."
+msgstr "正在檢查未完成的刪除..."
+
+msgid "Choose one conversation to delete."
+msgstr "請選擇一個要刪除的對話。"
+
+msgid "Conversation storage is not ready yet."
+msgstr "對話儲存空間尚未就緒。"
+
+msgid "Could not inspect the modem device (error %d)."
+msgstr "無法檢查數據機（錯誤 %d）。"
+
+msgid "Could not load conversations; retrying."
+msgstr "無法載入對話，正在重試。"
+
+msgid "Could not request SMS settings change."
+msgstr "無法要求變更簡訊設定。"
+
+msgid "Could not request conversation deletion."
+msgstr "無法要求刪除對話。"
+
+msgid "Could not request modem power change."
+msgstr "無法要求切換數據機電源。"
+
+msgid "Could not request retention change."
+msgstr "無法要求變更保留數量。"
+
+msgid "Delete"
+msgstr "刪除"
+
+msgid "Delete all messages with %s?"
+msgstr "要刪除與 %s 的所有訊息嗎？"
+
+msgid "Delete conversation"
+msgstr "刪除對話"
+
+msgid "Delete..."
+msgstr "刪除..."
+
+msgid "Deleting conversation..."
+msgstr "正在刪除對話..."
+
+msgid "Deletion storage error; retrying when possible."
+msgstr "刪除時儲存發生錯誤，將在可行時重試。"
+
+msgid "Deletion unavailable."
+msgstr "無法刪除。"
+
+msgid "Diagnostics"
+msgstr "診斷"
+
+msgid "Diagnostics unavailable."
+msgstr "診斷無法使用。"
+
+msgid "Enter a phone number (digits, optional leading +) and a message with supported ASCII characters."
+msgstr "請輸入電話號碼（數字，開頭可加 +）和由支援的 ASCII 字元組成的訊息。"
+
+msgid "Full preview\nGeneric\nOff"
+msgstr "完整預覽\n僅提醒\n關閉"
+
+msgid "High"
+msgstr "強"
+
+msgid "History trimming failed; retrying."
+msgstr "清理歷史記錄失敗，正在重試。"
+
+msgid "Home network"
+msgstr "本地網路"
+
+msgid "Loading SMS settings..."
+msgstr "正在載入簡訊設定..."
+
+msgid "Loading power setting..."
+msgstr "正在載入電源設定..."
+
+msgid "Low"
+msgstr "弱"
+
+msgid "Medium"
+msgstr "中"
+
+msgid "Message"
+msgstr "訊息"
+
+msgid "Message (160 supported ASCII characters max)"
+msgstr "訊息（最多 160 個支援的 ASCII 字元）"
+
+msgid "Messages per conversation"
+msgstr "每個對話的訊息數"
+
+msgid "Modem"
+msgstr "數據機"
+
+msgid "Modem is off or changing power state."
+msgstr "數據機已關閉或正在切換電源狀態。"
+
+msgid "Modem is off."
+msgstr "數據機已關閉。"
+
+msgid "Modem is on."
+msgstr "數據機已開啟。"
+
+msgid "Modem power change failed; retrying."
+msgstr "切換數據機電源失敗，正在重試。"
+
+msgid "Modem power setting unavailable."
+msgstr "數據機電源設定無法使用。"
+
+msgid "Modem status unavailable."
+msgstr "無法取得數據機狀態。"
+
+msgid "Modem: %s\nSIM: %s\nRadio signal: %s\nNetwork: %s\nLTE registration: %s\nLast modem error: %s\n%sSignal and registration do not guarantee SMS service."
+msgstr "數據機：%s\nSIM：%s\n無線訊號：%s\n網路：%s\nLTE 註冊：%s\n上次數據機錯誤：%s\n%s有訊號且已註冊不代表簡訊服務一定可用。"
+
+msgid "New SMS"
+msgstr "新簡訊"
+
+msgid "No A7682E modem found. Requires a T-Deck Max with modem."
+msgstr "找不到 A7682E 數據機。需要配備數據機的 T-Deck Max。"
+
+msgid "No conversations"
+msgstr "沒有對話"
+
+msgid "No conversations yet. Use + to send an SMS; received messages appear here."
+msgstr "尚無對話。使用 + 傳送簡訊，收到的訊息會顯示在這裡。"
+
+msgid "No messages yet."
+msgstr "尚無訊息。"
+
+msgid "None recorded"
+msgstr "無記錄"
+
+msgid "Not ready"
+msgstr "尚未就緒"
+
+msgid "Not registered"
+msgstr "未註冊"
+
+msgid "Not sent"
+msgstr "未傳送"
+
+msgid "Notifications"
+msgstr "通知"
+
+msgid "Off"
+msgstr "關閉"
+
+msgid "Older eligible messages are removed when the limit is exceeded."
+msgstr "超過上限時會刪除較舊的訊息。"
+
+msgid "On"
+msgstr "開啟"
+
+msgid "Other registration state"
+msgstr "其他註冊狀態"
+
+msgid "Phone number (+country code)"
+msgstr "電話號碼（+國碼）"
+
+msgid "Readings unavailable or stale. "
+msgstr "讀數無法使用或已過時。"
+
+msgid "Ready"
+msgstr "就緒"
+
+msgid "Receive and signal polling"
+msgstr "接收與訊號檢查間隔"
+
+msgid "Registration denied"
+msgstr "註冊遭拒"
+
+msgid "Remove"
+msgstr "刪除"
+
+msgid "Remove older eligible messages to lower the limit?"
+msgstr "要刪除較舊的訊息以降低上限嗎？"
+
+msgid "Retry rejected sends"
+msgstr "重試遭拒的傳送"
+
+msgid "Roaming"
+msgstr "漫遊"
+
+msgid "SMS settings"
+msgstr "簡訊設定"
+
+msgid "SMS settings saved."
+msgstr "簡訊設定已儲存。"
+
+msgid "SMS settings unavailable."
+msgstr "簡訊設定無法使用。"
+
+msgid "Safe mode is on, so the modem driver is not loaded. Restart the device."
+msgstr "安全模式已開啟，因此未載入數據機驅動程式。請重新啟動裝置。"
+
+msgid "Saving SMS settings..."
+msgstr "正在儲存簡訊設定..."
+
+msgid "Saving power setting..."
+msgstr "正在儲存電源設定..."
+
+msgid "Saving setting and changing modem power..."
+msgstr "正在儲存設定並切換數據機電源..."
+
+msgid "Searching"
+msgstr "搜尋中"
+
+msgid "Send"
+msgstr "傳送"
+
+msgid "Send SMS"
+msgstr "傳送簡訊"
+
+msgid "Send outcome unknown"
+msgstr "傳送結果未知"
+
+msgid "Sending..."
+msgstr "傳送中..."
+
+msgid "Some messages are protected; trimming will be retried."
+msgstr "部分訊息受保護，將重試清理。"
+
+msgid "The A7682E device is present but is not ready."
+msgstr "已找到 A7682E，但尚未就緒。"
+
+msgid "The last message could not be saved."
+msgstr "無法儲存上一則訊息。"
+
+msgid "The message is too long."
+msgstr "訊息太長。"
+
+msgid "The message was not queued."
+msgstr "訊息未加入傳送佇列。"
+
+msgid "The modem driver could not be loaded (error %d)."
+msgstr "無法載入數據機驅動程式（錯誤 %d）。"
+
+msgid "The modem is off or not ready. Turn it on in settings."
+msgstr "數據機已關閉或尚未就緒。請在設定中開啟。"
+
+msgid "The send queue is full. Try again shortly."
+msgstr "傳送佇列已滿。請稍後再試。"
+
+msgid "This conversation could not be read."
+msgstr "無法讀取此對話。"
+
+msgid "Trimming older messages..."
+msgstr "正在清理較舊的訊息..."
+
+msgid "Unavailable"
+msgstr "無法使用"
+
+msgid "Unavailable or unsupported"
+msgstr "無法使用或不支援"
+
+msgid "Unknown"
+msgstr "未知"
+
+msgid "You"
+msgstr "我"

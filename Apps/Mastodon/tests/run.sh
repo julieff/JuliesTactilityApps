@@ -1,9 +1,10 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Builds and runs the host tests. They need the json-stream and kernel libraries of the Linux SDK:
 # TACTILITY_SDK_PATH is the SDK root (with sdk/<version>/), ~/.tactility by default.
 set -e
 cd "$(dirname "$0")/.."
-version=${TACTILITY_SDK_VERSION:-0.11.0-dev}
+version=${TACTILITY_SDK_VERSION:-0.12.0-dev}
 sdk="${TACTILITY_SDK_PATH:-$HOME/.tactility}/sdk/$version/platform-linux-$(uname -m)/TactilitySDK"
 json="$sdk/Modules/json-stream-module"
 http="$sdk/Modules/http-module/include"
@@ -11,7 +12,7 @@ kernel="$sdk/Libraries/TactilityKernel/include"
 cpp="$sdk/Libraries/TactilityKernel/include-cpp"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
-flags="-std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined"
+flags="-std=c++17 -I tests/l10n -Wall -Wextra -Werror -g -fsanitize=address,undefined"
 
 c++ $flags tests/PkceTests.cpp main/Source/Pkce.cpp -o "$out/pkce"
 c++ $flags -I tests/stubs tests/RandomTests.cpp main/Source/Random.cpp -o "$out/random"

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #ifndef ESP_PLATFORM
 
 #define MINIMP3_ONLY_MP3

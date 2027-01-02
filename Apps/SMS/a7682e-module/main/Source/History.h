@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 // Persistent SMS history. It only depends on the C library so it can be tested on a host.
