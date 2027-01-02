@@ -1,0 +1,297 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "%u message(s) queued."
+msgstr "Mensajes en cola: %u."
+
+msgid "10 seconds\n30 seconds\n60 seconds\n120 seconds"
+msgstr "10 segundos\n30 segundos\n60 segundos\n120 segundos"
+
+msgid "50 messages\n100 messages\n200 messages"
+msgstr "50 mensajes\n100 mensajes\n200 mensajes"
+
+msgid "A7682E device is present but its SMS API is not ready (error %d)."
+msgstr "El A7682E está presente, pero su API de SMS no está lista (error %d)."
+
+msgid "A7682E is not ready."
+msgstr "El A7682E no está listo."
+
+msgid "A7682E status unavailable (error %d)."
+msgstr "Estado del A7682E no disponible (error %d)."
+
+msgid "Cancel"
+msgstr "Cancelar"
+
+msgid "Cannot delete: a send or modem deletion is pending."
+msgstr "No se puede eliminar: hay un envío o una eliminación en el módem pendiente."
+
+msgid "Cannot read or save SMS settings; retrying."
+msgstr "No se pueden leer o guardar los ajustes de SMS. Se reintentará."
+
+msgid "Cannot read or save the power setting; retrying."
+msgstr "No se puede leer o guardar el ajuste de encendido. Se reintentará."
+
+msgid "Changing modem power..."
+msgstr "Cambiando el encendido del módem..."
+
+msgid "Checking unfinished deletions..."
+msgstr "Comprobando eliminaciones sin terminar..."
+
+msgid "Choose one conversation to delete."
+msgstr "Elige una conversación para eliminar."
+
+msgid "Conversation storage is not ready yet."
+msgstr "El almacenamiento de conversaciones aún no está listo."
+
+msgid "Could not inspect the modem device (error %d)."
+msgstr "No se pudo examinar el módem (error %d)."
+
+msgid "Could not load conversations; retrying."
+msgstr "No se pudieron cargar las conversaciones. Se reintentará."
+
+msgid "Could not request SMS settings change."
+msgstr "No se pudo solicitar el cambio de los ajustes de SMS."
+
+msgid "Could not request conversation deletion."
+msgstr "No se pudo solicitar la eliminación de la conversación."
+
+msgid "Could not request modem power change."
+msgstr "No se pudo solicitar el cambio de encendido del módem."
+
+msgid "Could not request retention change."
+msgstr "No se pudo solicitar el cambio del límite."
+
+msgid "Delete"
+msgstr "Eliminar"
+
+msgid "Delete all messages with %s?"
+msgstr "¿Eliminar todos los mensajes con %s?"
+
+msgid "Delete conversation"
+msgstr "Eliminar conversación"
+
+msgid "Delete..."
+msgstr "Eliminar..."
+
+msgid "Deleting conversation..."
+msgstr "Eliminando la conversación..."
+
+msgid "Deletion storage error; retrying when possible."
+msgstr "Error de almacenamiento al eliminar. Se reintentará cuando sea posible."
+
+msgid "Deletion unavailable."
+msgstr "Eliminación no disponible."
+
+msgid "Diagnostics"
+msgstr "Diagnóstico"
+
+msgid "Diagnostics unavailable."
+msgstr "Diagnóstico no disponible."
+
+msgid "Enter a phone number (digits, optional leading +) and a message with supported ASCII characters."
+msgstr "Introduce un número de teléfono (dígitos, con + inicial opcional) y un mensaje con caracteres ASCII admitidos."
+
+msgid "Full preview\nGeneric\nOff"
+msgstr "Vista completa\nGenérica\nDesactivadas"
+
+msgid "High"
+msgstr "Alta"
+
+msgid "History trimming failed; retrying."
+msgstr "No se pudo recortar el historial. Se reintentará."
+
+msgid "Home network"
+msgstr "Red local"
+
+msgid "Loading SMS settings..."
+msgstr "Cargando los ajustes de SMS..."
+
+msgid "Loading power setting..."
+msgstr "Cargando el ajuste de encendido..."
+
+msgid "Low"
+msgstr "Baja"
+
+msgid "Medium"
+msgstr "Media"
+
+msgid "Message"
+msgstr "Mensaje"
+
+msgid "Message (160 supported ASCII characters max)"
+msgstr "Mensaje (máx. 160 caracteres ASCII admitidos)"
+
+msgid "Messages per conversation"
+msgstr "Mensajes por conversación"
+
+msgid "Modem"
+msgstr "Módem"
+
+msgid "Modem is off or changing power state."
+msgstr "El módem está apagado o cambiando de estado."
+
+msgid "Modem is off."
+msgstr "El módem está apagado."
+
+msgid "Modem is on."
+msgstr "El módem está encendido."
+
+msgid "Modem power change failed; retrying."
+msgstr "No se pudo cambiar el encendido del módem. Se reintentará."
+
+msgid "Modem power setting unavailable."
+msgstr "Ajuste de encendido del módem no disponible."
+
+msgid "Modem status unavailable."
+msgstr "Estado del módem no disponible."
+
+msgid "Modem: %s\nSIM: %s\nRadio signal: %s\nNetwork: %s\nLTE registration: %s\nLast modem error: %s\n%sSignal and registration do not guarantee SMS service."
+msgstr "Módem: %s\nSIM: %s\nSeñal de radio: %s\nRed: %s\nRegistro LTE: %s\nÚltimo error del módem: %s\n%sLa señal y el registro no garantizan el servicio de SMS."
+
+msgid "New SMS"
+msgstr "Nuevo SMS"
+
+msgid "No A7682E modem found. Requires a T-Deck Max with modem."
+msgstr "No se encontró un módem A7682E. Se necesita un T-Deck Max con módem."
+
+msgid "No conversations"
+msgstr "Sin conversaciones"
+
+msgid "No conversations yet. Use + to send an SMS; received messages appear here."
+msgstr "Aún no hay conversaciones. Usa + para enviar un SMS. Los mensajes recibidos aparecen aquí."
+
+msgid "No messages yet."
+msgstr "Aún no hay mensajes."
+
+msgid "None recorded"
+msgstr "Ninguno registrado"
+
+msgid "Not ready"
+msgstr "No está listo"
+
+msgid "Not registered"
+msgstr "Sin registrar"
+
+msgid "Not sent"
+msgstr "No enviado"
+
+msgid "Notifications"
+msgstr "Notificaciones"
+
+msgid "Off"
+msgstr "Desactivado"
+
+msgid "Older eligible messages are removed when the limit is exceeded."
+msgstr "Los mensajes más antiguos se eliminan al superar el límite."
+
+msgid "On"
+msgstr "Activado"
+
+msgid "Other registration state"
+msgstr "Otro estado de registro"
+
+msgid "Phone number (+country code)"
+msgstr "Número de teléfono (+prefijo de país)"
+
+msgid "Readings unavailable or stale. "
+msgstr "Lecturas no disponibles o antiguas. "
+
+msgid "Ready"
+msgstr "Listo"
+
+msgid "Receive and signal polling"
+msgstr "Consulta de recepción y señal"
+
+msgid "Registration denied"
+msgstr "Registro denegado"
+
+msgid "Remove"
+msgstr "Quitar"
+
+msgid "Remove older eligible messages to lower the limit?"
+msgstr "¿Quitar los mensajes más antiguos para reducir el límite?"
+
+msgid "Retry rejected sends"
+msgstr "Reintentar envíos rechazados"
+
+msgid "Roaming"
+msgstr "Itinerancia"
+
+msgid "SMS settings"
+msgstr "Ajustes de SMS"
+
+msgid "SMS settings saved."
+msgstr "Ajustes de SMS guardados."
+
+msgid "SMS settings unavailable."
+msgstr "Ajustes de SMS no disponibles."
+
+msgid "Safe mode is on, so the modem driver is not loaded. Restart the device."
+msgstr "El modo seguro está activado y el controlador del módem no se ha cargado. Reinicia el dispositivo."
+
+msgid "Saving SMS settings..."
+msgstr "Guardando los ajustes de SMS..."
+
+msgid "Saving power setting..."
+msgstr "Guardando el ajuste de encendido..."
+
+msgid "Saving setting and changing modem power..."
+msgstr "Guardando el ajuste y cambiando el encendido del módem..."
+
+msgid "Searching"
+msgstr "Buscando red"
+
+msgid "Send"
+msgstr "Enviar"
+
+msgid "Send SMS"
+msgstr "Enviar SMS"
+
+msgid "Send outcome unknown"
+msgstr "Resultado del envío desconocido"
+
+msgid "Sending..."
+msgstr "Enviando..."
+
+msgid "Some messages are protected; trimming will be retried."
+msgstr "Algunos mensajes están protegidos. Se volverá a intentar el recorte."
+
+msgid "The A7682E device is present but is not ready."
+msgstr "El A7682E está presente, pero no está listo."
+
+msgid "The last message could not be saved."
+msgstr "No se pudo guardar el último mensaje."
+
+msgid "The message is too long."
+msgstr "El mensaje es demasiado largo."
+
+msgid "The message was not queued."
+msgstr "El mensaje no se puso en cola."
+
+msgid "The modem driver could not be loaded (error %d)."
+msgstr "No se pudo cargar el controlador del módem (error %d)."
+
+msgid "The modem is off or not ready. Turn it on in settings."
+msgstr "El módem está apagado o no está listo. Enciéndelo en los ajustes."
+
+msgid "The send queue is full. Try again shortly."
+msgstr "La cola de envío está llena. Inténtalo de nuevo en breve."
+
+msgid "This conversation could not be read."
+msgstr "No se pudo leer esta conversación."
+
+msgid "Trimming older messages..."
+msgstr "Quitando mensajes antiguos..."
+
+msgid "Unavailable"
+msgstr "No disponible"
+
+msgid "Unavailable or unsupported"
+msgstr "No disponible o no compatible"
+
+msgid "Unknown"
+msgstr "Desconocido"
+
+msgid "You"
+msgstr "Tú"

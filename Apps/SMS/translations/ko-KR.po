@@ -1,0 +1,297 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "%u message(s) queued."
+msgstr "대기 중인 메시지 %u개."
+
+msgid "10 seconds\n30 seconds\n60 seconds\n120 seconds"
+msgstr "10초\n30초\n60초\n120초"
+
+msgid "50 messages\n100 messages\n200 messages"
+msgstr "메시지 50개\n메시지 100개\n메시지 200개"
+
+msgid "A7682E device is present but its SMS API is not ready (error %d)."
+msgstr "A7682E 장치가 있지만 SMS API가 준비되지 않았습니다(오류 %d)."
+
+msgid "A7682E is not ready."
+msgstr "A7682E가 준비되지 않았습니다."
+
+msgid "A7682E status unavailable (error %d)."
+msgstr "A7682E 상태를 확인할 수 없습니다(오류 %d)."
+
+msgid "Cancel"
+msgstr "취소"
+
+msgid "Cannot delete: a send or modem deletion is pending."
+msgstr "삭제할 수 없음: 전송 또는 모뎀 삭제가 대기 중입니다."
+
+msgid "Cannot read or save SMS settings; retrying."
+msgstr "SMS 설정을 읽거나 저장할 수 없습니다. 다시 시도하는 중입니다."
+
+msgid "Cannot read or save the power setting; retrying."
+msgstr "전원 설정을 읽거나 저장할 수 없습니다. 다시 시도하는 중입니다."
+
+msgid "Changing modem power..."
+msgstr "모뎀 전원을 바꾸는 중..."
+
+msgid "Checking unfinished deletions..."
+msgstr "끝나지 않은 삭제를 확인하는 중..."
+
+msgid "Choose one conversation to delete."
+msgstr "삭제할 대화를 하나 선택하세요."
+
+msgid "Conversation storage is not ready yet."
+msgstr "대화 저장소가 아직 준비되지 않았습니다."
+
+msgid "Could not inspect the modem device (error %d)."
+msgstr "모뎀 장치를 확인할 수 없습니다(오류 %d)."
+
+msgid "Could not load conversations; retrying."
+msgstr "대화를 불러올 수 없습니다. 다시 시도하는 중입니다."
+
+msgid "Could not request SMS settings change."
+msgstr "SMS 설정 변경을 요청할 수 없습니다."
+
+msgid "Could not request conversation deletion."
+msgstr "대화 삭제를 요청할 수 없습니다."
+
+msgid "Could not request modem power change."
+msgstr "모뎀 전원 변경을 요청할 수 없습니다."
+
+msgid "Could not request retention change."
+msgstr "보관 개수 변경을 요청할 수 없습니다."
+
+msgid "Delete"
+msgstr "삭제"
+
+msgid "Delete all messages with %s?"
+msgstr "%s와(과) 주고받은 메시지를 모두 삭제할까요?"
+
+msgid "Delete conversation"
+msgstr "대화 삭제"
+
+msgid "Delete..."
+msgstr "삭제..."
+
+msgid "Deleting conversation..."
+msgstr "대화를 삭제하는 중..."
+
+msgid "Deletion storage error; retrying when possible."
+msgstr "삭제 중 저장소 오류가 발생했습니다. 가능할 때 다시 시도합니다."
+
+msgid "Deletion unavailable."
+msgstr "삭제할 수 없습니다."
+
+msgid "Diagnostics"
+msgstr "진단"
+
+msgid "Diagnostics unavailable."
+msgstr "진단을 사용할 수 없습니다."
+
+msgid "Enter a phone number (digits, optional leading +) and a message with supported ASCII characters."
+msgstr "전화번호(숫자, 앞의 +는 선택)와 지원되는 ASCII 문자로 된 메시지를 입력하세요."
+
+msgid "Full preview\nGeneric\nOff"
+msgstr "전체 미리보기\n알림만\n끔"
+
+msgid "High"
+msgstr "강함"
+
+msgid "History trimming failed; retrying."
+msgstr "기록 정리에 실패했습니다. 다시 시도하는 중입니다."
+
+msgid "Home network"
+msgstr "홈 네트워크"
+
+msgid "Loading SMS settings..."
+msgstr "SMS 설정을 불러오는 중..."
+
+msgid "Loading power setting..."
+msgstr "전원 설정을 불러오는 중..."
+
+msgid "Low"
+msgstr "약함"
+
+msgid "Medium"
+msgstr "보통"
+
+msgid "Message"
+msgstr "메시지"
+
+msgid "Message (160 supported ASCII characters max)"
+msgstr "메시지 (지원되는 ASCII 문자 최대 160자)"
+
+msgid "Messages per conversation"
+msgstr "대화당 메시지 수"
+
+msgid "Modem"
+msgstr "모뎀"
+
+msgid "Modem is off or changing power state."
+msgstr "모뎀이 꺼져 있거나 전원 상태를 바꾸는 중입니다."
+
+msgid "Modem is off."
+msgstr "모뎀이 꺼져 있습니다."
+
+msgid "Modem is on."
+msgstr "모뎀이 켜져 있습니다."
+
+msgid "Modem power change failed; retrying."
+msgstr "모뎀 전원 변경에 실패했습니다. 다시 시도하는 중입니다."
+
+msgid "Modem power setting unavailable."
+msgstr "모뎀 전원 설정을 사용할 수 없습니다."
+
+msgid "Modem status unavailable."
+msgstr "모뎀 상태를 확인할 수 없습니다."
+
+msgid "Modem: %s\nSIM: %s\nRadio signal: %s\nNetwork: %s\nLTE registration: %s\nLast modem error: %s\n%sSignal and registration do not guarantee SMS service."
+msgstr "모뎀: %s\nSIM: %s\n무선 신호: %s\n네트워크: %s\nLTE 등록: %s\n마지막 모뎀 오류: %s\n%s신호와 등록이 SMS 서비스를 보장하지는 않습니다."
+
+msgid "New SMS"
+msgstr "새 SMS"
+
+msgid "No A7682E modem found. Requires a T-Deck Max with modem."
+msgstr "A7682E 모뎀을 찾을 수 없습니다. 모뎀이 있는 T-Deck Max가 필요합니다."
+
+msgid "No conversations"
+msgstr "대화 없음"
+
+msgid "No conversations yet. Use + to send an SMS; received messages appear here."
+msgstr "아직 대화가 없습니다. +를 눌러 SMS를 보내세요. 받은 메시지는 여기에 표시됩니다."
+
+msgid "No messages yet."
+msgstr "아직 메시지가 없습니다."
+
+msgid "None recorded"
+msgstr "기록 없음"
+
+msgid "Not ready"
+msgstr "준비 안 됨"
+
+msgid "Not registered"
+msgstr "등록 안 됨"
+
+msgid "Not sent"
+msgstr "전송 안 됨"
+
+msgid "Notifications"
+msgstr "알림"
+
+msgid "Off"
+msgstr "끔"
+
+msgid "Older eligible messages are removed when the limit is exceeded."
+msgstr "한도를 넘으면 오래된 메시지부터 삭제됩니다."
+
+msgid "On"
+msgstr "켬"
+
+msgid "Other registration state"
+msgstr "기타 등록 상태"
+
+msgid "Phone number (+country code)"
+msgstr "전화번호 (+국가 번호)"
+
+msgid "Readings unavailable or stale. "
+msgstr "측정값이 없거나 오래되었습니다. "
+
+msgid "Ready"
+msgstr "준비됨"
+
+msgid "Receive and signal polling"
+msgstr "수신 및 신호 확인 간격"
+
+msgid "Registration denied"
+msgstr "등록 거부됨"
+
+msgid "Remove"
+msgstr "삭제"
+
+msgid "Remove older eligible messages to lower the limit?"
+msgstr "한도를 낮추기 위해 오래된 메시지를 삭제할까요?"
+
+msgid "Retry rejected sends"
+msgstr "거부된 전송 다시 시도"
+
+msgid "Roaming"
+msgstr "로밍"
+
+msgid "SMS settings"
+msgstr "SMS 설정"
+
+msgid "SMS settings saved."
+msgstr "SMS 설정을 저장했습니다."
+
+msgid "SMS settings unavailable."
+msgstr "SMS 설정을 사용할 수 없습니다."
+
+msgid "Safe mode is on, so the modem driver is not loaded. Restart the device."
+msgstr "안전 모드가 켜져 있어 모뎀 드라이버를 불러오지 않았습니다. 기기를 다시 시작하세요."
+
+msgid "Saving SMS settings..."
+msgstr "SMS 설정을 저장하는 중..."
+
+msgid "Saving power setting..."
+msgstr "전원 설정을 저장하는 중..."
+
+msgid "Saving setting and changing modem power..."
+msgstr "설정을 저장하고 모뎀 전원을 바꾸는 중..."
+
+msgid "Searching"
+msgstr "검색 중"
+
+msgid "Send"
+msgstr "보내기"
+
+msgid "Send SMS"
+msgstr "SMS 보내기"
+
+msgid "Send outcome unknown"
+msgstr "전송 결과 알 수 없음"
+
+msgid "Sending..."
+msgstr "보내는 중..."
+
+msgid "Some messages are protected; trimming will be retried."
+msgstr "일부 메시지가 보호되어 있습니다. 정리를 다시 시도합니다."
+
+msgid "The A7682E device is present but is not ready."
+msgstr "A7682E 장치가 있지만 준비되지 않았습니다."
+
+msgid "The last message could not be saved."
+msgstr "마지막 메시지를 저장할 수 없습니다."
+
+msgid "The message is too long."
+msgstr "메시지가 너무 깁니다."
+
+msgid "The message was not queued."
+msgstr "메시지를 대기열에 넣지 못했습니다."
+
+msgid "The modem driver could not be loaded (error %d)."
+msgstr "모뎀 드라이버를 불러올 수 없습니다(오류 %d)."
+
+msgid "The modem is off or not ready. Turn it on in settings."
+msgstr "모뎀이 꺼져 있거나 준비되지 않았습니다. 설정에서 켜세요."
+
+msgid "The send queue is full. Try again shortly."
+msgstr "전송 대기열이 가득 찼습니다. 잠시 후 다시 시도하세요."
+
+msgid "This conversation could not be read."
+msgstr "이 대화를 읽을 수 없습니다."
+
+msgid "Trimming older messages..."
+msgstr "오래된 메시지를 정리하는 중..."
+
+msgid "Unavailable"
+msgstr "사용할 수 없음"
+
+msgid "Unavailable or unsupported"
+msgstr "사용할 수 없거나 지원되지 않음"
+
+msgid "Unknown"
+msgstr "알 수 없음"
+
+msgid "You"
+msgstr "나"

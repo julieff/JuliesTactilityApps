@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "../a7682e-module/include/a7682e/signal.h"
 
 #include <cassert>

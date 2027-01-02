@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include <array>
@@ -8,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include <AppLocalisation.h>
 #include <app/instance.h>
 #include <app/stream.h>
 #include <tactility/concurrent/task_event_group.h>
@@ -106,7 +108,7 @@ struct MusicPlayerContext {
     MusicResumeState resume;
 
     std::mutex statusMutex;
-    std::string statusText = "Ready";
+    std::string statusText = tr("Ready");
 
     std::string folderPath = "/sdcard";
     uint8_t volumePercent = 80;
@@ -134,8 +136,10 @@ struct MusicPlayerContext {
     lv_timer_t* refreshTimer = nullptr;
 };
 
-void musicPlayerCreateWidgets(lv_obj_t* parent, void* userData);
-void musicPlayerDestroyWidgets(void* userData);
+/** Builds the current view in a new window. Requires the LVGL lock. */
+void musicPlayerOpenWidgets(lv_obj_t* root, MusicPlayerContext* context);
+/** Deletes the timers and forgets the widgets. Requires the LVGL lock. */
+void musicPlayerDestroyWidgets(MusicPlayerContext* context);
 void musicPlayerTaskEntry(void* param);
 bool musicPlayerStartTask(MusicPlayerContext* context);
 void musicPlayerLoadResumeState(MusicPlayerContext* context);

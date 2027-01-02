@@ -34,7 +34,7 @@ struct Inbox {
 /** What the Web page shows. */
 struct WebState {
     char url[96] = {};
-    char network[128] = {};
+    char network[256] = {};
     char joinCode[96] = {};
     char received[256] = {};
     bool canStartHotspot = false;
@@ -63,7 +63,7 @@ struct App {
     size_t selected = 0;
     /** The account whose deletion was confirmed */
     size_t deleting = 0;
-    char status[128] = {};
+    char status[256] = {};
     char pin[PIN_MAX + 1] = {};
     char pinRepeat[PIN_MAX + 1] = {};
     char name[NAME_SIZE] = {};

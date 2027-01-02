@@ -1,0 +1,150 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Audio output"
+msgstr "Audioausgabe"
+
+msgid "Audio output is unavailable"
+msgstr "Audioausgabe ist nicht verfügbar"
+
+msgid "Audio output timed out"
+msgstr "Zeitüberschreitung der Audioausgabe"
+
+msgid "Audio output write failed"
+msgstr "Schreiben zur Audioausgabe fehlgeschlagen"
+
+msgid "Cannot load playback settings"
+msgstr "Wiedergabeeinstellungen können nicht geladen werden"
+
+msgid "Cannot open audio output"
+msgstr "Audioausgabe kann nicht geöffnet werden"
+
+msgid "Cannot open folder (check SD card)"
+msgstr "Ordner kann nicht geöffnet werden (SD-Karte prüfen)"
+
+msgid "Cannot open track"
+msgstr "Titel kann nicht geöffnet werden"
+
+msgid "Cannot read MP3 position"
+msgstr "MP3-Position kann nicht gelesen werden"
+
+msgid "Cannot read track information"
+msgstr "Titelinformationen können nicht gelesen werden"
+
+msgid "Cannot save playback settings"
+msgstr "Wiedergabeeinstellungen können nicht gespeichert werden"
+
+msgid "Cannot seek track"
+msgstr "Im Titel kann nicht gesprungen werden"
+
+msgid "Choose a folder under /sdcard"
+msgstr "Wähle einen Ordner unter /sdcard"
+
+msgid "Could not open folder picker"
+msgstr "Ordnerauswahl konnte nicht geöffnet werden"
+
+msgid "Could not read MP3 format"
+msgstr "MP3-Format konnte nicht gelesen werden"
+
+msgid "Could not start folder scan task"
+msgstr "Ordnersuche konnte nicht gestartet werden"
+
+msgid "Could not start playback task"
+msgstr "Wiedergabe konnte nicht gestartet werden"
+
+msgid "Finished"
+msgstr "Beendet"
+
+msgid "Folder picker cleanup failed"
+msgstr "Ordnerauswahl wurde nicht sauber beendet"
+
+msgid "Folder selection failed"
+msgstr "Ordnerauswahl fehlgeschlagen"
+
+msgid "Free-format MP3 unsupported"
+msgstr "MP3 im Free-Format wird nicht unterstützt"
+
+msgid "MP3 decode failed"
+msgstr "MP3-Dekodierung fehlgeschlagen"
+
+msgid "MP3 decode stalled"
+msgstr "MP3-Dekodierung hängt"
+
+msgid "MP3 decoder unavailable"
+msgstr "MP3-Decoder nicht verfügbar"
+
+msgid "MP3 format changed during playback"
+msgstr "MP3-Format hat sich während der Wiedergabe geändert"
+
+msgid "MP3 frame read failed"
+msgstr "Lesen eines MP3-Frames fehlgeschlagen"
+
+msgid "Music Player"
+msgstr "Musikplayer"
+
+msgid "Music Player Settings"
+msgstr "Musikplayer-Einstellungen"
+
+msgid "No folders or supported audio files"
+msgstr "Keine Ordner oder unterstützten Audiodateien"
+
+msgid "No output device"
+msgstr "Kein Ausgabegerät"
+
+msgid "No supported audio files found"
+msgstr "Keine unterstützten Audiodateien gefunden"
+
+msgid "No track selected"
+msgstr "Kein Titel ausgewählt"
+
+msgid "Nothing playing"
+msgstr "Keine Wiedergabe"
+
+msgid "Now Playing"
+msgstr "Aktuelle Wiedergabe"
+
+msgid "Opening track"
+msgstr "Titel wird geöffnet"
+
+msgid "Out of memory"
+msgstr "Zu wenig Speicher"
+
+msgid "Paused"
+msgstr "Pausiert"
+
+msgid "Playing"
+msgstr "Wiedergabe läuft"
+
+msgid "Ready"
+msgstr "Bereit"
+
+msgid "Resume playback"
+msgstr "Wiedergabe fortsetzen"
+
+msgid "Saved position invalid; starting over"
+msgstr "Gespeicherte Position ungültig, Start von vorn"
+
+msgid "Scanning..."
+msgstr "Wird durchsucht..."
+
+msgid "Select an audio output"
+msgstr "Wähle eine Audioausgabe"
+
+msgid "Stop playback"
+msgstr "Wiedergabe stoppen"
+
+msgid "Stopped"
+msgstr "Gestoppt"
+
+msgid "Track is no longer available"
+msgstr "Titel ist nicht mehr verfügbar"
+
+msgid "Unknown artist"
+msgstr "Unbekannter Interpret"
+
+msgid "Volume"
+msgstr "Lautstärke"
+
+msgid "Volume control unavailable"
+msgstr "Lautstärkeregelung nicht verfügbar"

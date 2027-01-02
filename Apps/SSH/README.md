@@ -4,7 +4,7 @@ An SSH client for the Tactility Terminal. It adds two commands, `ssh` and `ssh-k
 
 It is a new, small client. It does not contain OpenSSH code.
 
-The protocol code is written for this app and has not had a security audit.
+The protocol code is written for this app and has not had a security audit. The client is experimental, and `ssh` prints a warning about this on stderr each time it connects.
 ### IMPORTANT:
 It is tested against OpenSSH, which shows that it works, **not that it is free of vulnerabilities**.
 
@@ -53,7 +53,7 @@ Any OpenSSH server from 6.5 (2014) on supports these, unless its configuration t
 - **Private keys are stored unencrypted.** Anyone who can read the device's storage or SD card can use them. Use a key that is only for this device.
 - The remote terminal size is set when the session starts and doesn't follow later resizes.
 - The protocol code is written for this app and has not had a security audit. It is tested against OpenSSH, which shows that it works, not that it is free of vulnerabilities.
-- Needs SDK and firmware 0.11.0 or newer.
+- Needs SDK and firmware 0.12.0 or newer.
 
 ## Development
 

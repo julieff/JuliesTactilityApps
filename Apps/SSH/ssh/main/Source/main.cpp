@@ -144,6 +144,7 @@ int run(int argc, char* argv[]) {
         fputs("usage: ssh [-p port] [-i keyfile] user@host [command...]\n", stderr);
         return EXIT_ERROR;
     }
+    fputs("ssh: warning: this client is experimental and has not had a security audit\n", stderr);
     KeyPair key {};
     bool haveKey;
     if (!loadKey(options.keyFile, key, haveKey)) return EXIT_ERROR;

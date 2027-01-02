@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "MusicPlayer.h"
 #include "Mp3Frame.h"
 
@@ -323,7 +324,7 @@ void runFolderScan(MusicPlayerContext* context, const std::string& path, uint32_
     int openError = 0;
 
     if (!isValidSdFolder(path)) {
-        scanStatus = "Choose a folder under /sdcard";
+        scanStatus = tr("Choose a folder under /sdcard");
     } else {
         DIR* directory = opendir(path.c_str());
         if (directory == nullptr && errno == ENOENT && path == "/sdcard/Music") {
@@ -332,7 +333,7 @@ void runFolderScan(MusicPlayerContext* context, const std::string& path, uint32_
         }
         if (directory == nullptr) {
             openError = errno;
-            scanStatus = "Cannot open folder (check SD card)";
+            scanStatus = tr("Cannot open folder (check SD card)");
         } else {
             struct dirent* entry;
             size_t entryCount = 0;
@@ -378,7 +379,7 @@ void runFolderScan(MusicPlayerContext* context, const std::string& path, uint32_
                 }
                 return strcasecmp(left.name.c_str(), right.name.c_str()) < 0;
             });
-            scanStatus = scanned.empty() ? "No supported audio files found" : "Ready";
+            scanStatus = scanned.empty() ? tr("No supported audio files found") : tr("Ready");
         }
     }
 

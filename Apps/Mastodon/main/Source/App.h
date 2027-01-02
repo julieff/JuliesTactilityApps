@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include "Api.h"
@@ -252,8 +253,8 @@ void render(App* app);
 void updateNotice(App* app);
 /** Copies the text fields of the view into the state. Requires the LVGL lock. */
 void readInputs(App* app);
-void createWidgets(lv_obj_t* parent, void* userData);
-void destroyWidgets(void* userData);
+/** Builds the current view in a new window. Requires the LVGL lock. */
+void createWidgets(lv_obj_t* parent, App* app);
 /** Puts the loaded pictures into their slots. Requires the LVGL lock. */
 void fillPictureSlots(App* app);
 /** Frees every picture. Only when no widgets are left. */

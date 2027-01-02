@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "QrScan.h"
 
+#include <AppLocalisation.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -91,8 +92,8 @@ void QrScan::poll(App& app) {
     if (found.otherCode) {
         lvgl_lock();
         // The user may have left the page while the frame was decoded
-        if (app.visible && app.page == Page::Scan && strcmp(app.status, "This QR code isn't a 2FA code.") != 0) {
-            snprintf(app.status, sizeof(app.status), "This QR code isn't a 2FA code.");
+        if (app.visible && app.page == Page::Scan && strcmp(app.status, tr("This QR code isn't a 2FA code.")) != 0) {
+            snprintf(app.status, sizeof(app.status), "%s", tr("This QR code isn't a 2FA code."));
             showPage(&app, Page::Scan);
         }
         lvgl_unlock();

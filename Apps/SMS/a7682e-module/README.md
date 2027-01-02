@@ -117,7 +117,7 @@ For SIM readiness and signal tests, compile `tests/SignalTests.cpp` with
 `g++ -std=c++17` and execute the result.
 For power-setting tests, compile `tests/PowerSettingsTests.cpp` with the same
 include paths as the history test and execute the result.
-Compile `tests/MissingModemTests.cpp` with `g++ -std=c++17` to test the message
+Compile `tests/MissingModemTests.cpp` with `g++ -std=c++17 -I tests/l10n` to test the message
 for a missing modem, and `tests/PendingReadsTests.cpp` in the same way to test
 that marking messages as read is retried. Use the history test's command with `tests/PowerServiceTests.cpp` to test the power
 controller with simulated storage and hardware.

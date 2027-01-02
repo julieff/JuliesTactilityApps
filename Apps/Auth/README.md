@@ -4,7 +4,7 @@ Offline two-factor codes (TOTP) for Tactility, locked with a PIN. It works with 
 
 ## Use
 
-On first start, choose a PIN of at least 4 characters. It can't be recovered.
+On first start, choose a PIN of at least 4 characters. It can't be recovered. The app warns there that it has no backup or export.
 
 Add accounts with the **+** button:
 
@@ -20,7 +20,7 @@ Select an account to delete it.
 
 - The clock of the device must be right, or the codes are rejected. The app warns until the time has been synced over Wi-Fi or GPS since the device started. When the date is obviously unset, it shows no codes.
 - Wi-Fi for the web page.
-- SDK and firmware 0.11.0 or newer.
+- SDK and firmware 0.12.0 or newer.
 
 ## Keep your recovery codes
 

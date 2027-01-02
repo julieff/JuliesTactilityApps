@@ -1,0 +1,66 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Antenna"
+msgstr "アンテナ"
+
+msgid "Antenna switching is not supported."
+msgstr "アンテナの切り替えには対応していません。"
+
+msgid "Backlight"
+msgstr "バックライト"
+
+msgid "Could not switch antennas."
+msgstr "アンテナを切り替えられませんでした。"
+
+msgid "Display"
+msgstr "ディスプレイ"
+
+msgid "Display backlight"
+msgstr "ディスプレイのバックライト"
+
+msgid "External"
+msgstr "外部"
+
+msgid "Internal"
+msgstr "内蔵"
+
+msgid "Keyboard"
+msgstr "キーボード"
+
+msgid "Keyboard backlight"
+msgstr "キーボードのバックライト"
+
+msgid "LoRa antenna"
+msgstr "LoRaアンテナ"
+
+msgid "No backlight device found"
+msgstr "バックライトが見つかりません"
+
+msgid "No configurable antenna switch found."
+msgstr "設定可能なアンテナスイッチが見つかりません。"
+
+msgid "Off\n10 seconds\n30 seconds\n1 minute\n2 minutes\n5 minutes\n10 minutes"
+msgstr "オフ\n10秒\n30秒\n1分\n2分\n5分\n10分"
+
+msgid "Runs in the background. Touch or press a key to turn the backlight back on."
+msgstr "バックグラウンドで動作します。画面に触れるかキーを押すと、バックライトが再び点灯します。"
+
+msgid "Selected: %s antenna"
+msgstr "選択中: %sアンテナ"
+
+msgid "T-Deck Max Control"
+msgstr "T-Deck Max 設定"
+
+msgid "The radio must be off to change antennas."
+msgstr "アンテナを変更するには、無線をオフにする必要があります。"
+
+msgid "Turn off after inactivity"
+msgstr "操作がないときに消灯"
+
+msgid "Turn the radio off before switching antennas."
+msgstr "アンテナを切り替える前に無線をオフにしてください。"
+
+msgid "Unknown"
+msgstr "不明"

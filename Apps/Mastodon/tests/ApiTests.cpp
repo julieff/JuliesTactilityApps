@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Host test of the requests and of how failures are reported, with a mock of the HTTP client
 #include "../main/Source/Api.h"
 

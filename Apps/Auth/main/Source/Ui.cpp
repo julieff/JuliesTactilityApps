@@ -16,6 +16,7 @@
 #include <lvgl/widgets/list.h>
 #include <lvgl/widgets/qr.h>
 #include <lvgl/widgets/toolbar.h>
+#include <AppLocalisation.h>
 #include <lvgl_window_manager/window_manager.h>
 #include <monocypher.h>
 
@@ -197,22 +198,23 @@ lv_obj_t* createButton(lv_obj_t* parent, const char* text, lv_event_cb_t callbac
 }
 
 void createPinPage(lv_obj_t* parent, App* app) {
-    createToolbar(parent, app->creating ? "Create PIN" : "Auth", LV_SYMBOL_CLOSE, onClose, app);
+    createToolbar(parent, app->creating ? tr("Create PIN") : tr("Auth"), LV_SYMBOL_CLOSE, onClose, app);
     lv_obj_t* content = createContent(parent);
     if (app->broken) {
         createLabel(content, app->status);
         return;
     }
     if (app->creating) {
-        createLabel(content, "The PIN protects your accounts. It can't be recovered, so keep the recovery codes of your sites.");
+        lv_label_set_text_fmt(createLabel(content, ""), LV_SYMBOL_WARNING " %s",
+                              tr("There is no backup or export. If you forget the PIN, or lose or erase this device, your accounts are gone. Keep the recovery codes of your sites."));
     }
-    lv_obj_t* field = createField(content, app->creating ? "New PIN" : "PIN", app->pin, sizeof(app->pin), app, onSubmitPin);
+    lv_obj_t* field = createField(content, app->creating ? tr("New PIN") : tr("PIN"), app->pin, sizeof(app->pin), app, onSubmitPin);
     lv_textarea_set_password_mode(field, true);
     if (app->creating) {
-        lv_obj_t* repeat = createField(content, "Repeat the PIN", app->pinRepeat, sizeof(app->pinRepeat), app, onSubmitPin);
+        lv_obj_t* repeat = createField(content, tr("Repeat the PIN"), app->pinRepeat, sizeof(app->pinRepeat), app, onSubmitPin);
         lv_textarea_set_password_mode(repeat, true);
     }
-    createButton(content, app->creating ? "Create" : "Unlock", onSubmitPin, app);
+    createButton(content, app->creating ? tr("Create") : tr("Unlock"), onSubmitPin, app);
     createLabel(content, app->status);
     lv_group_focus_obj(field);
 }
@@ -254,17 +256,17 @@ void refreshCodes(lv_timer_t* timer) {
 }
 
 void createCodesPage(lv_obj_t* parent, App* app) {
-    lv_obj_t* toolbar = createToolbar(parent, "Auth", LV_SYMBOL_CLOSE, onClose, app);
+    lv_obj_t* toolbar = createToolbar(parent, tr("Auth"), LV_SYMBOL_CLOSE, onClose, app);
     lvgl_toolbar_add_text_button_action(toolbar, LV_SYMBOL_PLUS, onAdd, app);
     lv_obj_t* content = createContent(parent);
 
     app->clockWarning = createCard(content);
-    createLabel(app->clockWarning, "Clock not synced. If a code is rejected, connect to Wi-Fi to sync the time.");
+    createLabel(app->clockWarning, tr("Clock not synced. If a code is rejected, connect to Wi-Fi to sync the time."));
     if (app->status[0] != '\0') createLabel(content, app->status);
 
     if (app->vault.count() == 0) {
-        createLabel(content, "No accounts yet.");
-        createButton(content, "Add account", onAdd, app);
+        createLabel(content, tr("No accounts yet."));
+        createButton(content, tr("Add account"), onAdd, app);
     } else {
         lv_obj_t* list = lvgl_list_create(content);
         lv_obj_set_size(list, LV_PCT(100), LV_SIZE_CONTENT);
@@ -290,49 +292,49 @@ void createCodesPage(lv_obj_t* parent, App* app) {
 }
 
 void createAccountPage(lv_obj_t* parent, App* app) {
-    createToolbar(parent, "Account", LV_SYMBOL_LEFT, onBackToCodes, app);
+    createToolbar(parent, tr("Account"), LV_SYMBOL_LEFT, onBackToCodes, app);
     lv_obj_t* content = createContent(parent);
     if (app->selected >= app->vault.count()) return;
     const Account& account = app->vault.at(app->selected);
     createLabel(content, account.name);
     static const char* const ALGORITHMS[] = { "SHA1", "SHA256", "SHA512" };
-    char details[64];
-    snprintf(details, sizeof(details), "%s, %u digits, %lu s", ALGORITHMS[static_cast<int>(account.algorithm)],
+    char details[96];
+    snprintf(details, sizeof(details), tr("%s, %u digits, %lu s"), ALGORITHMS[static_cast<int>(account.algorithm)],
              account.digits, static_cast<unsigned long>(account.period));
     createLabel(content, details);
 
     if (!app->confirmDelete) {
-        createButton(content, "Delete", onDelete, app);
+        createButton(content, tr("Delete"), onDelete, app);
         return;
     }
     lv_obj_t* card = createCard(content);
-    createLabel(card, "Delete this account? Turn off 2FA on the site first, or you may be locked out.");
+    createLabel(card, tr("Delete this account? Turn off 2FA on the site first, or you may be locked out."));
     lv_obj_t* row = lv_obj_create(card);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_gap(row, LV_DPX(8), LV_STATE_DEFAULT);
-    lv_obj_t* cancel = createButton(row, "Cancel", onDeleteCancelled, app);
+    lv_obj_t* cancel = createButton(row, tr("Cancel"), onDeleteCancelled, app);
     lv_obj_set_width(cancel, LV_SIZE_CONTENT);
-    lv_obj_t* confirm = createButton(row, "Delete", onDeleteConfirmed, app);
+    lv_obj_t* confirm = createButton(row, tr("Delete"), onDeleteConfirmed, app);
     lv_obj_set_width(confirm, LV_SIZE_CONTENT);
     lvgl_grid_navigation_add(row);
 }
 
 void createAddPage(lv_obj_t* parent, App* app) {
-    createToolbar(parent, "Add account", LV_SYMBOL_LEFT, onBackToCodes, app);
+    createToolbar(parent, tr("Add account"), LV_SYMBOL_LEFT, onBackToCodes, app);
     lv_obj_t* content = createContent(parent);
-    createButton(content, "Type it in", onType, app);
-    if (app->hasCamera) createButton(content, "Scan QR code", onScan, app);
-    createButton(content, "From phone or computer", onWeb, app);
+    createButton(content, tr("Type it in"), onType, app);
+    if (app->hasCamera) createButton(content, tr("Scan QR code"), onScan, app);
+    createButton(content, tr("From phone or computer"), onWeb, app);
 }
 
 void createTypePage(lv_obj_t* parent, App* app) {
-    createToolbar(parent, "Type it in", LV_SYMBOL_LEFT, onBackToAdd, app);
+    createToolbar(parent, tr("Type it in"), LV_SYMBOL_LEFT, onBackToAdd, app);
     lv_obj_t* content = createContent(parent);
-    lv_obj_t* name = createField(content, "Name, e.g. GitHub", app->name, sizeof(app->name), app, onSaveTyped);
-    createField(content, "Secret key", app->secret, sizeof(app->secret), app, onSaveTyped);
-    createButton(content, "Save", onSaveTyped, app);
+    lv_obj_t* name = createField(content, tr("Name, e.g. GitHub"), app->name, sizeof(app->name), app, onSaveTyped);
+    createField(content, tr("Secret key"), app->secret, sizeof(app->secret), app, onSaveTyped);
+    createButton(content, tr("Save"), onSaveTyped, app);
     createLabel(content, app->status);
     lv_group_focus_obj(name);
 }
@@ -350,7 +352,7 @@ lv_obj_t* createCodeCard(lv_obj_t* parent, const char* text, const char* data) {
 }
 
 void createWebPage(lv_obj_t* parent, App* app) {
-    createToolbar(parent, "From phone or computer", LV_SYMBOL_LEFT, onBackToAdd, app);
+    createToolbar(parent, tr("From phone or computer"), LV_SYMBOL_LEFT, onBackToAdd, app);
     lv_obj_t* content = createContent(parent);
     for (const char* text : { app->web.network, app->status, app->web.received }) {
         if (text[0] != '\0') createLabel(content, text);
@@ -360,16 +362,16 @@ void createWebPage(lv_obj_t* parent, App* app) {
     lv_obj_set_size(cards, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(cards, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(cards, LV_DPX(8), LV_STATE_DEFAULT);
-    if (app->web.joinCode[0] != '\0') createCodeCard(cards, "1. Join the hotspot", app->web.joinCode);
+    if (app->web.joinCode[0] != '\0') createCodeCard(cards, tr("1. Join the hotspot"), app->web.joinCode);
     if (app->web.url[0] != '\0') createCodeCard(cards, app->web.url, app->web.url);
-    if (app->web.canStartHotspot) createButton(cards, "Start hotspot", onHotspot, app);
+    if (app->web.canStartHotspot) createButton(cards, tr("Start hotspot"), onHotspot, app);
     lvgl_grid_navigation_add(cards);
 }
 
 void createScanPage(lv_obj_t* parent, App* app) {
-    createToolbar(parent, "Scan QR code", LV_SYMBOL_LEFT, onBackToAdd, app);
+    createToolbar(parent, tr("Scan QR code"), LV_SYMBOL_LEFT, onBackToAdd, app);
     lv_obj_t* content = createContent(parent);
-    createLabel(content, app->status[0] != '\0' ? app->status : "Point the camera at the QR code.");
+    createLabel(content, app->status[0] != '\0' ? app->status : tr("Point the camera at the QR code."));
     app->preview = lv_canvas_create(content);
     lv_obj_set_width(app->preview, LV_PCT(100));
     lv_obj_set_flex_grow(app->preview, 1);
@@ -411,6 +413,17 @@ void onPageTimer(lv_timer_t* timer) {
     if (app->root != nullptr) build(app);
 }
 
+void onRootDeleted(lv_event_t* event) {
+    auto* app = static_cast<App*>(lv_event_get_user_data(event));
+    clearWidgets(app);
+    if (app->pageTimer != nullptr) {
+        lv_timer_delete(app->pageTimer);
+        app->pageTimer = nullptr;
+    }
+    app->root = nullptr;
+    app->visible = false;
+}
+
 }
 
 void showPage(App* app, Page page) {
@@ -421,24 +434,11 @@ void showPage(App* app, Page page) {
     lv_timer_set_repeat_count(app->pageTimer, 1);
 }
 
-void createWidgets(lv_obj_t* parent, void* userData) {
-    auto* app = static_cast<App*>(userData);
+void createWidgets(lv_obj_t* parent, App* app) {
     app->root = parent;
     app->visible = true;
+    lv_obj_add_event_cb(parent, onRootDeleted, LV_EVENT_DELETE, app);
     build(app);
-    task_event_group_signal(&app->events, app->wakeBit);
-}
-
-void destroyWidgets(void* userData) {
-    auto* app = static_cast<App*>(userData);
-    clearWidgets(app);
-    if (app->pageTimer != nullptr) {
-        lv_timer_delete(app->pageTimer);
-        app->pageTimer = nullptr;
-    }
-    app->root = nullptr;
-    app->visible = false;
-    task_event_group_signal(&app->events, app->wakeBit);
 }
 
 }

@@ -1,0 +1,30 @@
+# SMS: opens the settings and the page for a new message, and keeps that page while another app covers it
+# It sends nothing and changes no setting. It also passes without a modem.
+timeout 8000
+start julieff.sms
+wait app julieff.sms
+wait label[text="SMS"]
+# Settings button in the header
+click button[text="\uE8B8"]
+wait label[text="SMS settings"]
+check exists label[text="Modem"]
+check exists label[text="Notifications"]
+# Back button
+click button[text="\uE314"]
+wait label[text="SMS"]
+# New SMS button in the header
+click button[text="\uE145"]
+wait label[text="New SMS"]
+start tactility.systeminfo
+wait app tactility.systeminfo
+stop tactility.systeminfo
+wait app julieff.sms
+wait label[text="New SMS"]
+check missing label[text="SMS"]
+# Close it while it is covered
+start tactility.systeminfo
+wait app tactility.systeminfo
+stop julieff.sms
+wait stopped julieff.sms
+check stopped julieff.sms
+stop tactility.systeminfo

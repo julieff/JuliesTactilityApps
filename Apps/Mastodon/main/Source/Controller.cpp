@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "App.h"
 #include "Pkce.h"
 #include "Random.h"
 #include "Text.h"
 
+#include <AppLocalisation.h>
 #include <Image.h>
 
 #include <app/event.h>
@@ -328,8 +330,8 @@ void useCode(App* app, std::string reason) {
 void queueRegister(App* app, const std::string& redirectUri, const std::string& state) {
     app->oauthState = state;
     app->redirectUri = redirectUri;
-    app->codeReason = redirectUri.empty() ? "This device isn't connected to Wi-Fi with an address that a phone could "
-                                            "reach, so type the code instead."
+    app->codeReason = redirectUri.empty() ? tr("This device isn't connected to Wi-Fi with an address that a phone could "
+                                               "reach, so type the code instead.")
                                           : "";
     Job job;
     job.operation = Operation::Register;
@@ -355,7 +357,7 @@ void pump(App* app) {
             app->busyOperation = operation;
         } else {
             if (operation == Operation::Upload) app->sending = false;
-            setNotice(app, "Out of memory: could not start the request", true);
+            setNotice(app, tr("Out of memory: could not start the request"), true);
         }
     }
 }
@@ -399,7 +401,7 @@ void pickPhoto(App* app) {
         .extension_count = 3,
     };
     app->dialogOpen = window_manager_file_dialog(app->appInstanceId, &options, onPhotoPicked, app) == ERROR_NONE;
-    if (!app->dialogOpen) setNotice(app, "Couldn't open the file picker", true);
+    if (!app->dialogOpen) setNotice(app, tr("Couldn't open the file picker"), true);
 }
 
 void onBlockResult(int32_t button, void* userData) {
@@ -418,11 +420,11 @@ void onBlockResult(int32_t button, void* userData) {
 bool startSignIn(App* app) {
     std::string origin;
     if (!normalizeServer(app->serverInput, origin)) {
-        setNotice(app, "Enter the address of a Mastodon server, like mastodon.social", true);
+        setNotice(app, tr("Enter the address of a Mastodon server, like mastodon.social"), true);
         return false;
     }
     if (app->busy || !app->queue.empty()) {
-        setNotice(app, "Wait for the current request to finish", true);
+        setNotice(app, tr("Wait for the current request to finish"), true);
         return false;
     }
     app->serverInput = host(origin);
@@ -435,7 +437,7 @@ bool startSignIn(App* app) {
 void browsePublic(App* app) {
     std::string origin;
     if (!normalizeServer(app->serverInput, origin)) {
-        setNotice(app, "Enter the address of a Mastodon server, like mastodon.social", true);
+        setNotice(app, tr("Enter the address of a Mastodon server, like mastodon.social"), true);
         return;
     }
     app->serverInput = host(origin);
@@ -458,7 +460,7 @@ void submitCode(App* app) {
     std::string code = app->codeInput;
     code.erase(std::remove_if(code.begin(), code.end(), [](unsigned char c) { return std::isspace(c); }), code.end());
     if (code.empty()) {
-        setNotice(app, "Enter the authorization code", true);
+        setNotice(app, tr("Enter the authorization code"), true);
         return;
     }
     if (app->busy) return;
@@ -479,7 +481,7 @@ void startPost(App* app) {
         })) return;
     app->sending = false;
     if (app->draftText.find_first_not_of(" \t\r\n") == std::string::npos && app->draftPhotos.empty()) {
-        setNotice(app, "Write something first", true);
+        setNotice(app, tr("Write something first"), true);
         return;
     }
     // The photos go first, one by one. Each result comes back here.
@@ -504,7 +506,7 @@ void startPost(App* app) {
         app->draftKey = randomKey();
         app->draftKeyFor = fingerprint;
         if (app->draftKey.empty()) {
-            setNotice(app, "No secure random source: the post was not sent", true);
+            setNotice(app, tr("No secure random source: the post was not sent"), true);
             return;
         }
     }
@@ -597,7 +599,7 @@ Effects apply(App* app, const Action& action, bool& changed) {
     changed = true;
     Effects effects;
     if (app->signingOut && usesToken(action.type)) {
-        setNotice(app, "Wait for the sign-out to finish", true);
+        setNotice(app, tr("Wait for the sign-out to finish"), true);
         changed = false;
         return effects;
     }
@@ -799,10 +801,11 @@ Effects apply(App* app, const Action& action, bool& changed) {
         case ActionType::AskBlock: {
             changed = false;
             if (app->dialogOpen || !signedIn(app) || !app->profileLoaded || app->profileId == app->account.id) break;
-            const std::string message = "Block @" + app->profile.acct + "? They can't see your posts and you won't see "
-                                        "theirs. Follows between you are removed.";
-            const char* const buttons[] = { "Cancel", "Block" };
-            app->dialogOpen = window_manager_alert_dialog(app->appInstanceId, "Block", message.c_str(), buttons, 2,
+            const std::string message = format(
+                tr("Block @%s? They can't see your posts and you won't see theirs. Follows between you are removed."),
+                app->profile.acct.c_str());
+            const char* const buttons[] = { tr("Cancel"), tr("Block") };
+            app->dialogOpen = window_manager_alert_dialog(app->appInstanceId, tr("Block"), message.c_str(), buttons, 2,
                                                           onBlockResult, app) == ERROR_NONE;
             break;
         }
@@ -855,12 +858,15 @@ Effects apply(App* app, const Action& action, bool& changed) {
         case ActionType::AskSignOut: {
             changed = false;
             if (app->dialogOpen || !signedIn(app)) break;
-            const std::string message = "Sign out @" + (app->account.acct.empty() ? std::string("you") : app->account.acct) +
-                                        " on " + host(app->credentials.origin) +
-                                        "? The token is revoked on the server and removed from this device. "
-                                        "Any unsent draft is discarded.";
-            const char* const buttons[] = { "Cancel", "Sign out" };
-            app->dialogOpen = window_manager_alert_dialog(app->appInstanceId, "Sign out", message.c_str(), buttons, 2,
+            const std::string server = host(app->credentials.origin);
+            const std::string message =
+                app->account.acct.empty()
+                    ? format(tr("Sign out on %s? The token is revoked on the server and removed from this device. "
+                                "Any unsent draft is discarded."), server.c_str())
+                    : format(tr("Sign out @%s on %s? The token is revoked on the server and removed from this device. "
+                                "Any unsent draft is discarded."), app->account.acct.c_str(), server.c_str());
+            const char* const buttons[] = { tr("Cancel"), tr("Sign out") };
+            app->dialogOpen = window_manager_alert_dialog(app->appInstanceId, tr("Sign out"), message.c_str(), buttons, 2,
                                                           onSignOutResult, app) == ERROR_NONE;
             break;
         }
@@ -902,12 +908,12 @@ void finishSignOut(App* app, const ApiResult& result, bool removed) {
     app->feed = Feed::Home;
     app->view = View::SignIn;
     std::string problems;
-    if (!removed) problems = " Not all saved data could be deleted from this device.";
+    if (!removed) problems = std::string(" ") + tr("Not all saved data could be deleted from this device.");
     if (!result.error.empty()) {
-        problems += " The server did not confirm that the token was revoked (" + result.error + "). Revoke \"" +
-                    CLIENT_NAME + "\" in your account's settings.";
+        problems += " " + format(tr("The server did not confirm that the token was revoked (%s). "
+                                    "Revoke \"%s\" in your account's settings."), result.error.c_str(), CLIENT_NAME);
     }
-    setNotice(app, problems.empty() ? "Signed out" : "Signed out." + problems, !problems.empty());
+    setNotice(app, problems.empty() ? std::string(tr("Signed out")) : tr("Signed out.") + problems, !problems.empty());
 }
 
 /** Where a home timeline that replaced the shown one starts */
@@ -1025,7 +1031,7 @@ void startApp(App* app) {
             break;
         }
         case LoadResult::Error:
-            setNotice(app, "The saved sign-in could not be read. Sign in again.", true);
+            setNotice(app, tr("The saved sign-in could not be read. Sign in again."), true);
             break;
         case LoadResult::Missing:
             break;
@@ -1191,8 +1197,8 @@ void handleResult(App* app) {
         case Operation::Register:
             if (registerForCode && app->view == View::SignIn) {
                 queueRegister(app, "", app->oauthState);
-                app->codeReason = "This server doesn't allow signing in over the local network, so type the code "
-                                  "instead.";
+                app->codeReason = tr("This server doesn't allow signing in over the local network, so type the code "
+                                     "instead.");
                 break;
             }
             if (!result.error.empty()) {
@@ -1201,7 +1207,7 @@ void handleResult(App* app) {
             }
             {
                 if (noRandom) {
-                    setNotice(app, "No secure random source: can't sign in", true);
+                    setNotice(app, tr("No secure random source: can't sign in"), true);
                     break;
                 }
                 makePkce(random, app->verifier, app->challenge);
@@ -1220,8 +1226,8 @@ void handleResult(App* app) {
             if (!result.error.empty()) {
                 if (!app->redirectUri.empty()) {
                     useCode(app, "");
-                    setNotice(app, "Signing in failed (" + result.error +
-                                       "). Scan the code again and type the code that the server shows.", true);
+                    setNotice(app, format(tr("Signing in failed (%s). Scan the code again and type the code that the "
+                                              "server shows."), result.error.c_str()), true);
                     changed = app->view == View::Authorize;
                 } else {
                     setNotice(app, result.error, true);
@@ -1244,11 +1250,11 @@ void handleResult(App* app) {
                     // The code was used up by the exchange, and the local callback has stopped: type a new code
                     if (!app->redirectUri.empty()) {
                         useCode(app, "");
-                        setNotice(app, "The account could not be checked (" + result.error +
-                                           "). Scan the code again and type the code that the server shows.", true);
+                        setNotice(app, format(tr("The account could not be checked (%s). Scan the code again and type "
+                                                  "the code that the server shows."), result.error.c_str()), true);
                         changed = app->view == View::Authorize;
                     } else {
-                        setNotice(app, "The account could not be checked: " + result.error, true);
+                        setNotice(app, format(tr("The account could not be checked: %s"), result.error.c_str()), true);
                     }
                     break;
                 }
@@ -1267,17 +1273,17 @@ void handleResult(App* app) {
                 app->view = View::Timeline;
                 changed = true;
                 if (saved) {
-                    setNotice(app, "Signed in as @" + app->account.acct, false);
+                    setNotice(app, format(tr("Signed in as @%s"), app->account.acct.c_str()), false);
                 } else {
-                    setNotice(app, "Signed in as @" + app->account.acct +
-                                       ", but the sign-in could not be saved: sign in again next time", true);
+                    setNotice(app, format(tr("Signed in as @%s, but the sign-in could not be saved: sign in again next "
+                                              "time"), app->account.acct.c_str()), true);
                 }
                 dropQueuedTimelines(app);
                 app->queue.push_back(timelineJob(app, ""));
             } else if (result.error.empty()) {
                 app->account = result.account;
             } else {
-                setNotice(app, "The account could not be checked: " + result.error, true);
+                setNotice(app, format(tr("The account could not be checked: %s"), result.error.c_str()), true);
             }
             app->verifyPurpose = VerifyPurpose::None;
             break;
@@ -1289,7 +1295,7 @@ void handleResult(App* app) {
             const bool wanted = app->sending;
             app->sending = false;
             if (!result.error.empty()) {
-                setNotice(app, "Not posted: " + result.error, true);
+                setNotice(app, format(tr("Not posted: %s"), result.error.c_str()), true);
                 break;
             }
             for (auto& photo : app->draftPhotos) {
@@ -1301,7 +1307,7 @@ void handleResult(App* app) {
             }
             if (!wanted) break;
             if (draftFingerprint(app) != app->sendingFor) {
-                setNotice(app, "Not posted: the draft changed while its photos uploaded. Press Send again.", true);
+                setNotice(app, tr("Not posted: the draft changed while its photos uploaded. Press Send again."), true);
                 break;
             }
             startPost(app);
@@ -1311,7 +1317,7 @@ void handleResult(App* app) {
             if (result.error.empty()) {
                 // A draft edited while the post was sent is not the post that was sent: it stays open
                 const bool revised = draftFingerprint(app) != app->draftKeyFor;
-                setNotice(app, revised ? "Posted the earlier version. Your newer edits are still open." : "Posted",
+                setNotice(app, revised ? tr("Posted the earlier version. Your newer edits are still open.") : tr("Posted"),
                           false);
                 if (!revised) {
                     const bool composing = app->view == View::Compose;
@@ -1323,10 +1329,10 @@ void handleResult(App* app) {
                     }
                 }
             } else if (result.uncertain) {
-                setNotice(app, "The post may have been published (" + result.error +
-                                   "). Check your profile before you send it again.", true);
+                setNotice(app, format(tr("The post may have been published (%s). Check your profile before you send it "
+                                          "again."), result.error.c_str()), true);
             } else {
-                setNotice(app, "Not posted: " + result.error, true);
+                setNotice(app, format(tr("Not posted: %s"), result.error.c_str()), true);
             }
             break;
         case Operation::Favourite:
@@ -1422,7 +1428,7 @@ void handleResult(App* app) {
             const bool pinned = result.status.pinned;
             changeWhere(app, [&](const Status& status) { return status.id == id; },
                         [&](Status& status) { status.pinned = pinned; });
-            setNotice(app, pinned ? "Pinned to your profile" : "Unpinned", false);
+            setNotice(app, pinned ? tr("Pinned to your profile") : tr("Unpinned"), false);
             if (app->profileId == app->account.id) app->queue.push_back(accountJob(app, Operation::ProfileStatuses, true));
             changed = true;
             break;
@@ -1453,7 +1459,7 @@ void handleCallback(App* app) {
     if (app->view == View::Authorize && !app->redirectUri.empty() && !app->verifier.empty()) {
         if (!callback.error.empty()) {
             useCode(app, "");
-            setNotice(app, "Access wasn't allowed (" + callback.error + "). Scan the code to try again.", true);
+            setNotice(app, format(tr("Access wasn't allowed (%s). Scan the code to try again."), callback.error.c_str()), true);
             changed = true;
         } else if (!app->busy) {
             Job job;

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this repository is
 
-These are personal apps for the [Tactility](https://github.com/TactilityProject) ESP32 OS, published as an app-hub catalog on GitHub Pages (`https://julieff.github.io/JuliesTactilityApps/apps`). Each folder in `Apps/` is an independent app project. Keep every change inside the one app or utility module it concerns.
+These are personal apps for the [Tactility](https://github.com/TactilityProject) ESP32 OS, published as an app-hub catalog on S3 storage (`https://apps.s3.julieff7.ynh.fr/apps`). Each folder in `Apps/` is an independent app project. Keep every change inside the one app or utility module it concerns.
 
 For architecture guidelines, the [Tactility App-Development documentation](https://github.com/TactilityProject/TactilityDocs/tree/main/docs/main/app-development) is the source of truth, even when you are changing existing local code.
 
@@ -36,7 +36,7 @@ On Windows PowerShell, always pass an explicit ESP architecture, for example `py
 
 Build output goes to `Apps/<App>/build/` (`cmake-build-<platform>/`, plus the `.app` package).
 
-**SDK version selection:** `tt.py` takes the SDK version from the project's manifest. At the repository root it uses the first `Apps/*/manifest.properties` it finds. Without a manifest, it uses the locally cached choice. If a manifest has no `target.sdk`, its SDK comes from `sdk.version` in the root `tactility.properties` (currently `0.11.0`) plus a suffix chosen by the git branch:
+**SDK version selection:** `tt.py` takes the SDK version from the project's manifest. At the repository root it uses the first `Apps/*/manifest.properties` it finds. Without a manifest, it uses the locally cached choice. If a manifest has no `target.sdk`, its SDK comes from `sdk.version` in the root `tactility.properties` (currently `0.12.0`) plus a suffix chosen by the git branch:
 
 - `-dev` on `main` and other branches
 - the newest beta on `beta`
@@ -63,6 +63,7 @@ MusicPlayer's `LinuxMp3DecoderTests.cpp` must be linked with `main/Source/LinuxM
   - `TDeckMaxControl` has a UI app (`tdeckmaxcontrol/`) and a hidden, headless idle service (`tdeckmaxidle/`). They share `shared/TDeckMaxShared.h`.
   - `SMS` has a UI app (`sms/`) and a loadable module (`a7682e-module/`, the A7682E modem driver) that exposes a C API in `a7682e-module/include/a7682e/`. The UI calls the modem only through that API.
 - Every `CMakeLists.txt` uses the SDK's `TactilitySDK.cmake` (`tactility_project_pre/post`, `tactility_component_register`) with sources from `main/Source/*.cpp`.
+- `Libraries/AppLocalisation` is shared by the apps with a UI. Their translations are in `translations/<locale>.po` in the app root.
 - Vendored code lives in `main/third_party/` (for example, minimp3 in MusicPlayer).
 - `Mastodon` is a Mastodon client. `Mastodon/DESIGN.md` describes the design.
 
@@ -75,7 +76,7 @@ MusicPlayer's `LinuxMp3DecoderTests.cpp` must be linked with `main/Source/LinuxM
 
 ## CI and publishing
 
-`.github/workflows/main.yml` calls the reusable workflow of `TactilityAppPublisher` (a git submodule that is also the local copy of the publisher). It builds every app on every platform, which is ESP-IDF in a container for ESP targets and ARM emulation for `linux-aarch64`. Pushes to `main` publish to `apps/develop/<version>/`, pushes to `beta` to `apps/beta/<version>/` and pushes to `stable` to `apps/stable/<version>/` on S3 storage. `<version>` is the major version of the SDK, or its major and minor version before 1.0.0: `apps/develop/0.11/`, `apps/beta/0.11/` and `apps/stable/0.11/` for SDK 0.11.
+`.github/workflows/main.yml` calls the reusable workflow of `TactilityAppPublisher` (a git submodule that is also the local copy of the publisher). It builds every app on every platform, which is ESP-IDF in a container for ESP targets and ARM emulation for `linux-aarch64`. Pushes to `main` publish to `apps/develop/<version>/`, pushes to `beta` to `apps/beta/<version>/` and pushes to `stable` to `apps/stable/<version>/` on S3 storage. `<version>` is the major version of the SDK, or its major and minor version before 1.0.0: `apps/develop/0.12/`, `apps/beta/0.12/` and `apps/stable/0.12/` for SDK 0.12.
 
 - **Pull requests fail unless every changed app has a higher `version.code` and a different `version.name` in its manifest.** Bump both when you change an app, once per round of work (see `key-conventions.md`).
 - All apps in one build must belong to the same catalog, which is set by their SDK version.

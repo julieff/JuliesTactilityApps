@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "Status.h"
 #include "Text.h"
 
+#include <AppLocalisation.h>
 #include <json/reader.h>
 
 #include <cstring>
@@ -382,18 +384,18 @@ bool parseTimeline(const std::string& json, tt::std::vector<Status>& out, std::s
     std::string firstId;
     std::string lastId;
     if (!json_reader_enter_array(&reader)) {
-        error = "Expected a timeline";
+        error = tr("Expected a timeline");
         return false;
     }
     while (json_reader_next_item(&reader)) {
         if (count >= MAX_STATUSES) {
-            error = "Too many statuses";
+            error = tr("Too many statuses");
             return false;
         }
         Status status;
         bool hide = false;
         if (!readStatus(&reader, status, hide, false)) {
-            error = "Invalid status";
+            error = tr("Invalid status");
             return false;
         }
         if (count == 0) firstId = status.cursorId;
@@ -402,7 +404,7 @@ bool parseTimeline(const std::string& json, tt::std::vector<Status>& out, std::s
         if (!hide) parsed.push_back(std::move(status));
     }
     if (!json_reader_finish(&reader)) {
-        error = "Invalid timeline JSON";
+        error = tr("Invalid timeline JSON");
         return false;
     }
     out = std::move(parsed);
@@ -496,7 +498,7 @@ bool parseSearch(const std::string& json, SearchResult& out, std::string& error)
     json_reader_init_memory(&reader, json.data(), json.size());
     SearchResult parsed;
     if (!json_reader_enter_object(&reader)) {
-        error = "Invalid search results";
+        error = tr("Invalid search results");
         return false;
     }
     const char* key;
@@ -504,27 +506,27 @@ bool parseSearch(const std::string& json, SearchResult& out, std::string& error)
     while (json_reader_next_key(&reader, &key, &size)) {
         if (json_key_equals(key, size, "accounts")) {
             if (!json_reader_enter_array(&reader)) {
-                error = "Invalid search results";
+                error = tr("Invalid search results");
                 return false;
             }
             while (json_reader_next_item(&reader)) {
                 Profile profile;
                 if (!readProfile(&reader, profile)) {
-                    error = "Invalid search results";
+                    error = tr("Invalid search results");
                     return false;
                 }
                 if (parsed.accounts.size() < MAX_SEARCH_RESULTS) parsed.accounts.push_back(std::move(profile));
             }
         } else if (json_key_equals(key, size, "statuses")) {
             if (!json_reader_enter_array(&reader)) {
-                error = "Invalid search results";
+                error = tr("Invalid search results");
                 return false;
             }
             while (json_reader_next_item(&reader)) {
                 Status status;
                 bool hide = false;
                 if (!readStatus(&reader, status, hide, false)) {
-                    error = "Invalid search results";
+                    error = tr("Invalid search results");
                     return false;
                 }
                 if (!hide && parsed.statuses.size() < MAX_SEARCH_RESULTS) parsed.statuses.push_back(std::move(status));
@@ -532,7 +534,7 @@ bool parseSearch(const std::string& json, SearchResult& out, std::string& error)
         }
     }
     if (!json_reader_finish(&reader)) {
-        error = "Invalid search results";
+        error = tr("Invalid search results");
         return false;
     }
     out = std::move(parsed);

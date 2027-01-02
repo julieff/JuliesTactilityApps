@@ -1,0 +1,297 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "%u message(s) queued."
+msgstr "送信待ちのメッセージ: %u件"
+
+msgid "10 seconds\n30 seconds\n60 seconds\n120 seconds"
+msgstr "10秒\n30秒\n60秒\n120秒"
+
+msgid "50 messages\n100 messages\n200 messages"
+msgstr "50件\n100件\n200件"
+
+msgid "A7682E device is present but its SMS API is not ready (error %d)."
+msgstr "A7682Eはありますが、SMS APIの準備ができていません（エラー %d）。"
+
+msgid "A7682E is not ready."
+msgstr "A7682Eの準備ができていません。"
+
+msgid "A7682E status unavailable (error %d)."
+msgstr "A7682Eの状態を取得できません（エラー %d）。"
+
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgid "Cannot delete: a send or modem deletion is pending."
+msgstr "削除できません。送信またはモデムでの削除が残っています。"
+
+msgid "Cannot read or save SMS settings; retrying."
+msgstr "SMS設定を読み書きできません。再試行しています。"
+
+msgid "Cannot read or save the power setting; retrying."
+msgstr "電源設定を読み書きできません。再試行しています。"
+
+msgid "Changing modem power..."
+msgstr "モデムの電源を切り替え中..."
+
+msgid "Checking unfinished deletions..."
+msgstr "未完了の削除を確認中..."
+
+msgid "Choose one conversation to delete."
+msgstr "削除する会話を1つ選んでください。"
+
+msgid "Conversation storage is not ready yet."
+msgstr "会話の保存先の準備がまだできていません。"
+
+msgid "Could not inspect the modem device (error %d)."
+msgstr "モデムを確認できませんでした（エラー %d）。"
+
+msgid "Could not load conversations; retrying."
+msgstr "会話を読み込めませんでした。再試行しています。"
+
+msgid "Could not request SMS settings change."
+msgstr "SMS設定の変更を要求できませんでした。"
+
+msgid "Could not request conversation deletion."
+msgstr "会話の削除を要求できませんでした。"
+
+msgid "Could not request modem power change."
+msgstr "モデムの電源切り替えを要求できませんでした。"
+
+msgid "Could not request retention change."
+msgstr "保存件数の変更を要求できませんでした。"
+
+msgid "Delete"
+msgstr "削除"
+
+msgid "Delete all messages with %s?"
+msgstr "%sとのメッセージをすべて削除しますか？"
+
+msgid "Delete conversation"
+msgstr "会話を削除"
+
+msgid "Delete..."
+msgstr "削除..."
+
+msgid "Deleting conversation..."
+msgstr "会話を削除中..."
+
+msgid "Deletion storage error; retrying when possible."
+msgstr "削除中に保存エラーが発生しました。可能になりしだい再試行します。"
+
+msgid "Deletion unavailable."
+msgstr "削除できません。"
+
+msgid "Diagnostics"
+msgstr "診断"
+
+msgid "Diagnostics unavailable."
+msgstr "診断を利用できません。"
+
+msgid "Enter a phone number (digits, optional leading +) and a message with supported ASCII characters."
+msgstr "電話番号（数字、先頭の+は任意）と、対応するASCII文字のメッセージを入力してください。"
+
+msgid "Full preview\nGeneric\nOff"
+msgstr "全文を表示\n通知のみ\nオフ"
+
+msgid "High"
+msgstr "強"
+
+msgid "History trimming failed; retrying."
+msgstr "履歴の整理に失敗しました。再試行しています。"
+
+msgid "Home network"
+msgstr "ホームネットワーク"
+
+msgid "Loading SMS settings..."
+msgstr "SMS設定を読み込み中..."
+
+msgid "Loading power setting..."
+msgstr "電源設定を読み込み中..."
+
+msgid "Low"
+msgstr "弱"
+
+msgid "Medium"
+msgstr "中"
+
+msgid "Message"
+msgstr "メッセージ"
+
+msgid "Message (160 supported ASCII characters max)"
+msgstr "メッセージ（対応するASCII文字、最大160文字）"
+
+msgid "Messages per conversation"
+msgstr "会話ごとの保存件数"
+
+msgid "Modem"
+msgstr "モデム"
+
+msgid "Modem is off or changing power state."
+msgstr "モデムはオフか、電源を切り替え中です。"
+
+msgid "Modem is off."
+msgstr "モデムはオフです。"
+
+msgid "Modem is on."
+msgstr "モデムはオンです。"
+
+msgid "Modem power change failed; retrying."
+msgstr "モデムの電源切り替えに失敗しました。再試行しています。"
+
+msgid "Modem power setting unavailable."
+msgstr "モデムの電源設定を利用できません。"
+
+msgid "Modem status unavailable."
+msgstr "モデムの状態を取得できません。"
+
+msgid "Modem: %s\nSIM: %s\nRadio signal: %s\nNetwork: %s\nLTE registration: %s\nLast modem error: %s\n%sSignal and registration do not guarantee SMS service."
+msgstr "モデム: %s\nSIM: %s\n電波: %s\nネットワーク: %s\nLTE登録: %s\n最後のモデムエラー: %s\n%s電波と登録があっても、SMSを使えるとは限りません。"
+
+msgid "New SMS"
+msgstr "新規SMS"
+
+msgid "No A7682E modem found. Requires a T-Deck Max with modem."
+msgstr "A7682Eモデムが見つかりません。モデム付きのT-Deck Maxが必要です。"
+
+msgid "No conversations"
+msgstr "会話なし"
+
+msgid "No conversations yet. Use + to send an SMS; received messages appear here."
+msgstr "会話はまだありません。+でSMSを送信できます。受信したメッセージはここに表示されます。"
+
+msgid "No messages yet."
+msgstr "メッセージはまだありません。"
+
+msgid "None recorded"
+msgstr "記録なし"
+
+msgid "Not ready"
+msgstr "準備未完了"
+
+msgid "Not registered"
+msgstr "未登録"
+
+msgid "Not sent"
+msgstr "未送信"
+
+msgid "Notifications"
+msgstr "通知"
+
+msgid "Off"
+msgstr "オフ"
+
+msgid "Older eligible messages are removed when the limit is exceeded."
+msgstr "上限を超えると、古いメッセージから削除されます。"
+
+msgid "On"
+msgstr "オン"
+
+msgid "Other registration state"
+msgstr "その他の登録状態"
+
+msgid "Phone number (+country code)"
+msgstr "電話番号（+国番号）"
+
+msgid "Readings unavailable or stale. "
+msgstr "測定値がないか、古くなっています。"
+
+msgid "Ready"
+msgstr "準備完了"
+
+msgid "Receive and signal polling"
+msgstr "受信と電波の確認間隔"
+
+msgid "Registration denied"
+msgstr "登録拒否"
+
+msgid "Remove"
+msgstr "削除"
+
+msgid "Remove older eligible messages to lower the limit?"
+msgstr "上限を下げるために古いメッセージを削除しますか？"
+
+msgid "Retry rejected sends"
+msgstr "拒否された送信を再試行"
+
+msgid "Roaming"
+msgstr "ローミング"
+
+msgid "SMS settings"
+msgstr "SMS設定"
+
+msgid "SMS settings saved."
+msgstr "SMS設定を保存しました。"
+
+msgid "SMS settings unavailable."
+msgstr "SMS設定を利用できません。"
+
+msgid "Safe mode is on, so the modem driver is not loaded. Restart the device."
+msgstr "セーフモードのため、モデムドライバーは読み込まれていません。デバイスを再起動してください。"
+
+msgid "Saving SMS settings..."
+msgstr "SMS設定を保存中..."
+
+msgid "Saving power setting..."
+msgstr "電源設定を保存中..."
+
+msgid "Saving setting and changing modem power..."
+msgstr "設定を保存し、モデムの電源を切り替え中..."
+
+msgid "Searching"
+msgstr "検索中"
+
+msgid "Send"
+msgstr "送信"
+
+msgid "Send SMS"
+msgstr "SMSを送信"
+
+msgid "Send outcome unknown"
+msgstr "送信結果不明"
+
+msgid "Sending..."
+msgstr "送信中..."
+
+msgid "Some messages are protected; trimming will be retried."
+msgstr "一部のメッセージは保護されています。整理は後で再試行します。"
+
+msgid "The A7682E device is present but is not ready."
+msgstr "A7682Eはありますが、準備ができていません。"
+
+msgid "The last message could not be saved."
+msgstr "最後のメッセージを保存できませんでした。"
+
+msgid "The message is too long."
+msgstr "メッセージが長すぎます。"
+
+msgid "The message was not queued."
+msgstr "メッセージを送信待ちに追加できませんでした。"
+
+msgid "The modem driver could not be loaded (error %d)."
+msgstr "モデムドライバーを読み込めませんでした（エラー %d）。"
+
+msgid "The modem is off or not ready. Turn it on in settings."
+msgstr "モデムがオフか、準備ができていません。設定でオンにしてください。"
+
+msgid "The send queue is full. Try again shortly."
+msgstr "送信待ちがいっぱいです。しばらくしてからもう一度お試しください。"
+
+msgid "This conversation could not be read."
+msgstr "この会話を読み込めませんでした。"
+
+msgid "Trimming older messages..."
+msgstr "古いメッセージを整理中..."
+
+msgid "Unavailable"
+msgstr "利用不可"
+
+msgid "Unavailable or unsupported"
+msgstr "利用不可または非対応"
+
+msgid "Unknown"
+msgstr "不明"
+
+msgid "You"
+msgstr "自分"

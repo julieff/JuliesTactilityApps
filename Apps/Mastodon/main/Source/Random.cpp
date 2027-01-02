@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "Random.h"
 
 #include <crypt/primitives.h>

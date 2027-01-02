@@ -1,0 +1,150 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Audio output"
+msgstr "音声出力"
+
+msgid "Audio output is unavailable"
+msgstr "音声出力を利用できません"
+
+msgid "Audio output timed out"
+msgstr "音声出力がタイムアウトしました"
+
+msgid "Audio output write failed"
+msgstr "音声出力への書き込みに失敗しました"
+
+msgid "Cannot load playback settings"
+msgstr "再生設定を読み込めません"
+
+msgid "Cannot open audio output"
+msgstr "音声出力を開けません"
+
+msgid "Cannot open folder (check SD card)"
+msgstr "フォルダーを開けません（SDカードを確認）"
+
+msgid "Cannot open track"
+msgstr "曲を開けません"
+
+msgid "Cannot read MP3 position"
+msgstr "MP3の位置を読み取れません"
+
+msgid "Cannot read track information"
+msgstr "曲の情報を読み取れません"
+
+msgid "Cannot save playback settings"
+msgstr "再生設定を保存できません"
+
+msgid "Cannot seek track"
+msgstr "曲の再生位置を変更できません"
+
+msgid "Choose a folder under /sdcard"
+msgstr "/sdcard内のフォルダーを選んでください"
+
+msgid "Could not open folder picker"
+msgstr "フォルダー選択を開けませんでした"
+
+msgid "Could not read MP3 format"
+msgstr "MP3の形式を読み取れませんでした"
+
+msgid "Could not start folder scan task"
+msgstr "フォルダーのスキャンを開始できませんでした"
+
+msgid "Could not start playback task"
+msgstr "再生を開始できませんでした"
+
+msgid "Finished"
+msgstr "再生終了"
+
+msgid "Folder picker cleanup failed"
+msgstr "フォルダー選択を正しく終了できませんでした"
+
+msgid "Folder selection failed"
+msgstr "フォルダーの選択に失敗しました"
+
+msgid "Free-format MP3 unsupported"
+msgstr "フリーフォーマットのMP3には対応していません"
+
+msgid "MP3 decode failed"
+msgstr "MP3のデコードに失敗しました"
+
+msgid "MP3 decode stalled"
+msgstr "MP3のデコードが止まりました"
+
+msgid "MP3 decoder unavailable"
+msgstr "MP3デコーダーを利用できません"
+
+msgid "MP3 format changed during playback"
+msgstr "再生中にMP3の形式が変わりました"
+
+msgid "MP3 frame read failed"
+msgstr "MP3フレームの読み取りに失敗しました"
+
+msgid "Music Player"
+msgstr "音楽"
+
+msgid "Music Player Settings"
+msgstr "音楽の設定"
+
+msgid "No folders or supported audio files"
+msgstr "フォルダーも対応する音声ファイルもありません"
+
+msgid "No output device"
+msgstr "出力デバイスなし"
+
+msgid "No supported audio files found"
+msgstr "対応する音声ファイルが見つかりません"
+
+msgid "No track selected"
+msgstr "曲が選択されていません"
+
+msgid "Nothing playing"
+msgstr "再生していません"
+
+msgid "Now Playing"
+msgstr "再生中の曲"
+
+msgid "Opening track"
+msgstr "曲を開いています"
+
+msgid "Out of memory"
+msgstr "メモリが足りません"
+
+msgid "Paused"
+msgstr "一時停止中"
+
+msgid "Playing"
+msgstr "再生中"
+
+msgid "Ready"
+msgstr "準備完了"
+
+msgid "Resume playback"
+msgstr "続きから再生"
+
+msgid "Saved position invalid; starting over"
+msgstr "保存された位置が無効なため、最初から再生します"
+
+msgid "Scanning..."
+msgstr "スキャン中..."
+
+msgid "Select an audio output"
+msgstr "音声出力を選んでください"
+
+msgid "Stop playback"
+msgstr "再生を停止"
+
+msgid "Stopped"
+msgstr "停止しました"
+
+msgid "Track is no longer available"
+msgstr "この曲は利用できなくなりました"
+
+msgid "Unknown artist"
+msgstr "不明なアーティスト"
+
+msgid "Volume"
+msgstr "音量"
+
+msgid "Volume control unavailable"
+msgstr "音量調整を利用できません"

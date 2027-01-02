@@ -5,9 +5,8 @@
 
 namespace auth {
 
-/** Window manager callbacks. The user data is the App. */
-void createWidgets(lv_obj_t* parent, void* userData);
-void destroyWidgets(void* userData);
+/** Builds the current page in a new window. Call it with the LVGL lock held. */
+void createWidgets(lv_obj_t* parent, App* app);
 
 /** Rebuilds the window with the given page. Call it with the LVGL lock held. */
 void showPage(App* app, Page page);

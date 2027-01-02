@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "MusicPlayer.h"
 
 #include <app/event.h>
@@ -100,14 +101,14 @@ void setVolumeSliderFromDevice(MusicPlayerContext* context) {
 
     Device* device = nullptr;
     if (device_get_by_name(outputName.c_str(), &device) != ERROR_NONE || device == nullptr) {
-        setStatus(context, "Audio output is unavailable");
+        setStatus(context, tr("Audio output is unavailable"));
         return;
     }
     float volume = 0.0f;
     const error_t error = audio_stream_get_volume(device, AUDIO_CODEC_DIR_OUTPUT, &volume);
     device_put(device);
     if (error != ERROR_NONE) {
-        setStatus(context, "Volume control unavailable");
+        setStatus(context, tr("Volume control unavailable"));
         return;
     }
 
@@ -154,20 +155,20 @@ void onVolumeChanged(lv_event_t* event) {
         outputName = context->selectedOutputName;
     }
     if (outputName.empty()) {
-        setStatus(context, "Select an audio output");
+        setStatus(context, tr("Select an audio output"));
         return;
     }
 
     Device* device = nullptr;
     if (device_get_by_name(outputName.c_str(), &device) != ERROR_NONE || device == nullptr) {
-        setStatus(context, "Audio output is unavailable");
+        setStatus(context, tr("Audio output is unavailable"));
         return;
     }
     const error_t error = audio_stream_set_volume(device, AUDIO_CODEC_DIR_OUTPUT, context->volumePercent);
     device_put(device);
     if (error != ERROR_NONE) {
         LOG_W(MUSIC_PLAYER_TAG, "Could not set output volume: %d", error);
-        setStatus(context, "Volume control unavailable");
+        setStatus(context, tr("Volume control unavailable"));
     }
 }
 
@@ -224,19 +225,19 @@ void updateTrackInfo(MusicPlayerContext* context) {
     }
     if (!hasTrack) {
         if (context->trackTitleLabel != nullptr) {
-            lv_label_set_text(context->trackTitleLabel, "No track selected");
+            lv_label_set_text(context->trackTitleLabel, tr("No track selected"));
             lv_label_set_text(context->trackArtistLabel, "");
             lv_label_set_text(context->trackAlbumLabel, "");
         }
         if (context->miniTitleLabel != nullptr) {
-            lv_label_set_text(context->miniTitleLabel, "Nothing playing");
+            lv_label_set_text(context->miniTitleLabel, tr("Nothing playing"));
             lv_label_set_text(context->miniArtistLabel, "");
         }
         return;
     }
     if (context->trackTitleLabel != nullptr) {
         lv_label_set_text(context->trackTitleLabel, track.title.c_str());
-        lv_label_set_text(context->trackArtistLabel, track.artist.empty() ? "Unknown artist" : track.artist.c_str());
+        lv_label_set_text(context->trackArtistLabel, track.artist.empty() ? tr("Unknown artist") : track.artist.c_str());
         lv_label_set_text(context->trackAlbumLabel, track.album.empty() ? " " : track.album.c_str());
     }
     if (context->miniTitleLabel != nullptr) {
@@ -262,7 +263,7 @@ void scheduleFolderScan(MusicPlayerContext* context, const std::string& path) {
         context->pendingFolderPath = path;
         ++context->folderScanGeneration;
         context->folderScanCompleted.store(false);
-        setStatus(context, "Scanning...");
+        setStatus(context, tr("Scanning..."));
         context->folderScanRequested.store(true);
     }
     if (context->folderTimer == nullptr) {
@@ -324,7 +325,7 @@ void renderTrackList(MusicPlayerContext* context) {
     }
     if (context->browserEntries.empty()) {
         auto* emptyLabel = lv_label_create(context->browserList);
-        lv_label_set_text(emptyLabel, "No folders or supported audio files");
+        lv_label_set_text(emptyLabel, tr("No folders or supported audio files"));
         return;
     }
 
@@ -381,11 +382,11 @@ void onChooseFolderPressed(lv_event_t* event) {
     }
     if (startResult != ERROR_NONE) {
         LOG_E(MUSIC_PLAYER_TAG, "Could not start folder picker: %d", startResult);
-        setStatus(context, "Could not open folder picker");
+        setStatus(context, tr("Could not open folder picker"));
         updateTrackInfo(context);
     } else if (pickerInstanceId == 0) {
         LOG_E(MUSIC_PLAYER_TAG, "Folder picker started without an instance id");
-        setStatus(context, "Could not open folder picker");
+        setStatus(context, tr("Could not open folder picker"));
         updateTrackInfo(context);
     } else {
         context->folderPickerStreamSubscribed = true;
@@ -515,10 +516,12 @@ void setButtonText(lv_obj_t* button, const char* text) {
     lv_obj_center(label);
 }
 
+void buildView(MusicPlayerContext* context);
+
 void onViewTimer(lv_timer_t* timer) {
     auto* context = static_cast<MusicPlayerContext*>(lv_timer_get_user_data(timer));
     context->viewTimer = nullptr;
-    musicPlayerCreateWidgets(context->root, context);
+    buildView(context);
 }
 
 void showView(MusicPlayerContext* context, MusicPlayerView view) {
@@ -530,7 +533,7 @@ void showView(MusicPlayerContext* context, MusicPlayerView view) {
 }
 
 void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coord_t padding) {
-    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "Music Player Settings");
+    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, tr("Music Player Settings"));
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBackPressed, context);
 
     auto* content = lv_obj_create(parent);
@@ -546,7 +549,7 @@ void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coo
     auto* playbackCard = createCard(content);
     auto* resumeRow = createRow(playbackCard);
     auto* resumeLabel = lv_label_create(resumeRow);
-    lv_label_set_text(resumeLabel, "Resume playback");
+    lv_label_set_text(resumeLabel, tr("Resume playback"));
     lv_obj_set_flex_grow(resumeLabel, 1);
     auto* resumeSwitch = lv_switch_create(resumeRow);
     lv_obj_set_state(resumeSwitch, LV_STATE_CHECKED, context->resumeEnabled.load());
@@ -554,7 +557,7 @@ void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coo
 
     auto* outputCard = createCard(content);
     auto* outputTitle = lv_label_create(outputCard);
-    lv_label_set_text(outputTitle, "Audio output");
+    lv_label_set_text(outputTitle, tr("Audio output"));
     context->outputDropdown = lv_dropdown_create(outputCard);
     lv_obj_set_width(context->outputDropdown, LV_PCT(100));
 
@@ -572,18 +575,18 @@ void createSettingsWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coo
             }
         }
     }
-    lv_dropdown_set_options(context->outputDropdown, outputOptions.empty() ? "No output device" : outputOptions.c_str());
+    lv_dropdown_set_options(context->outputDropdown, outputOptions.empty() ? tr("No output device") : outputOptions.c_str());
     lv_dropdown_set_selected(context->outputDropdown, selectedOutputIndex);
     lv_obj_set_state(context->outputDropdown, LV_STATE_DISABLED, outputOptions.empty());
     lv_obj_add_event_cb(context->outputDropdown, onOutputChanged, LV_EVENT_VALUE_CHANGED, context);
 
     context->stopButton = lv_button_create(outputCard);
-    setButtonText(context->stopButton, LV_SYMBOL_STOP " Stop playback");
+    setButtonText(context->stopButton, (std::string(LV_SYMBOL_STOP " ") + tr("Stop playback")).c_str());
     lv_obj_add_event_cb(context->stopButton, onStopPressed, LV_EVENT_CLICKED, context);
 
     auto* volumeRow = createRow(outputCard);
     auto* volumeTitle = lv_label_create(volumeRow);
-    lv_label_set_text(volumeTitle, "Volume");
+    lv_label_set_text(volumeTitle, tr("Volume"));
     context->volumeSlider = lv_slider_create(volumeRow);
     lv_slider_set_range(context->volumeSlider, 0, 100);
     lv_slider_set_value(context->volumeSlider, context->volumePercent, LV_ANIM_OFF);
@@ -656,7 +659,7 @@ void createMiniPlayer(lv_obj_t* parent, MusicPlayerContext* context) {
 }
 
 void createLibraryWidgets(lv_obj_t* parent, MusicPlayerContext* context, lv_coord_t padding) {
-    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "Music Player");
+    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, tr("Music Player"));
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_CLOSE, onClosePressed, context);
     lvgl_toolbar_add_text_button_action(toolbar, LV_SYMBOL_SETTINGS, onSettingsPressed, context);
 
@@ -708,7 +711,7 @@ void createWidgetsImpl(lv_obj_t* parent, MusicPlayerContext* context) {
         return;
     }
 
-    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, "Now Playing");
+    auto* toolbar = window_manager_toolbar_create(parent, context->appInstanceId, tr("Now Playing"));
     lvgl_toolbar_set_nav_action(toolbar, LV_SYMBOL_LEFT, onBackPressed, context);
     lvgl_toolbar_add_text_button_action(toolbar, LV_SYMBOL_SETTINGS, onSettingsPressed, context);
 
@@ -830,11 +833,11 @@ void onRefreshTimer(lv_timer_t* timer) {
             status = context->statusText;
         }
         if (state == MusicPlaybackState::Paused) {
-            status = "Paused";
+            status = tr("Paused");
         } else if (state == MusicPlaybackState::Playing) {
-            status = "Playing";
+            status = tr("Playing");
         } else if (state == MusicPlaybackState::Opening) {
-            status = "Opening track";
+            status = tr("Opening track");
         }
         lv_label_set_text(context->playbackStatusLabel, status.c_str());
     }
@@ -875,28 +878,31 @@ void clearWidgetPointers(MusicPlayerContext* context) {
     context->repeatLabel = nullptr;
 }
 
-} // namespace
-
-void musicPlayerCreateWidgets(lv_obj_t* parent, void* userData) {
-    auto* context = static_cast<MusicPlayerContext*>(userData);
-    context->root = parent;
+void buildView(MusicPlayerContext* context) {
     if (context->refreshTimer != nullptr) {
         lv_timer_delete(context->refreshTimer);
         context->refreshTimer = nullptr;
     }
-    if (context->folderTimer != nullptr) {
-        lv_timer_delete(context->folderTimer);
-        context->folderTimer = nullptr;
-    }
     clearWidgetPointers(context);
     refreshOutputDevices(context);
-    createWidgetsImpl(parent, context);
+    createWidgetsImpl(context->root, context);
     context->refreshTimer = lv_timer_create(onRefreshTimer, UI_REFRESH_PERIOD_MS, context);
     onRefreshTimer(context->refreshTimer);
 }
 
-void musicPlayerDestroyWidgets(void* userData) {
-    auto* context = static_cast<MusicPlayerContext*>(userData);
+void onRootDeleted(lv_event_t* event) {
+    musicPlayerDestroyWidgets(static_cast<MusicPlayerContext*>(lv_event_get_user_data(event)));
+}
+
+} // namespace
+
+void musicPlayerOpenWidgets(lv_obj_t* root, MusicPlayerContext* context) {
+    context->root = root;
+    lv_obj_add_event_cb(root, onRootDeleted, LV_EVENT_DELETE, context);
+    buildView(context);
+}
+
+void musicPlayerDestroyWidgets(MusicPlayerContext* context) {
     if (context->refreshTimer != nullptr) {
         lv_timer_delete(context->refreshTimer);
         context->refreshTimer = nullptr;
@@ -925,7 +931,7 @@ void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, AppInstanc
         ? app_stream_read(&context->folderPickerStream, selectedPath.data(), selectedPath.size())
         : 0;
     if (!musicPlayerStopFolderPicker(context)) {
-        setStatus(context, "Folder picker cleanup failed");
+        setStatus(context, tr("Folder picker cleanup failed"));
         lvgl_lock();
         updateTrackInfo(context);
         lvgl_unlock();
@@ -937,7 +943,7 @@ void musicPlayerHandleFolderPickerResult(MusicPlayerContext* context, AppInstanc
     }
     if (result != 0 || pathLength == 0) {
         LOG_E(MUSIC_PLAYER_TAG, "Folder picker failed or returned an empty path (result %d)", result);
-        setStatus(context, "Folder selection failed");
+        setStatus(context, tr("Folder selection failed"));
         lvgl_lock();
         updateTrackInfo(context);
         lvgl_unlock();

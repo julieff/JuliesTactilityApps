@@ -1,0 +1,28 @@
+# Music Player: opens the settings, and the folder picker without choosing a folder
+timeout 8000
+start tactility.musicplayer
+wait app tactility.musicplayer
+wait label[text="Music Player"]
+# Settings button in the toolbar
+click button[text="\uF013"]
+wait label[text="Music Player Settings"]
+check exists label[text="Resume playback"]
+check exists label[text="Audio output"]
+# Back button
+click button[text="\uE314"]
+wait label[text="Music Player"]
+check missing label[text="Resume playback"]
+# Folder button
+click button[text="\uF15B"]
+wait app tactility.fileselection
+stop tactility.fileselection
+wait app tactility.musicplayer
+wait label[text="Music Player"]
+check exists button[text="\uF15B"]
+# Close it while the picker covers it
+click button[text="\uF15B"]
+wait app tactility.fileselection
+stop tactility.musicplayer
+wait stopped tactility.musicplayer
+check stopped tactility.musicplayer
+check stopped tactility.fileselection
